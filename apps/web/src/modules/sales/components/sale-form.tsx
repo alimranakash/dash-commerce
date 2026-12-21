@@ -67,7 +67,7 @@ const SAVE_LABELS: Record<SaleStatus, string> = {
 };
 
 const STATUS_NOTES: Partial<Record<SaleStatus, string>> = {
-  COMPLETED: "Completing takes the items out of stock.",
+  COMPLETED: "Completing takes the items out of stock. Items brought back later are returned from the sale's page.",
   DRAFT: "A draft takes nothing out of stock until it is completed."
 };
 
@@ -451,7 +451,8 @@ export function SaleForm({ action, cancelHref, currency, customers, loyaltyLive,
                     <option value="DRAFT">Draft</option>
                     <option value="COMPLETED">Completed</option>
                     <option value="CANCELLED">Cancelled</option>
-                    <option value="RETURNED">Returned</option>
+                    {/* Only a sale already saved as returned keeps the option; a return is recorded from Sales Returns, line by line. */}
+                    {sale?.status === "RETURNED" ? <option value="RETURNED">Returned</option> : null}
                   </select>
                 </label>
               </FieldError>

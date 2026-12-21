@@ -11,8 +11,8 @@
  */
 
 /* ---- Tailwind utilities ----------------------------------------------
-   487 overrides derived from 500 colour utilities
-   found across 1083 source files. */
+   489 overrides derived from 502 colour utilities
+   found across 1095 source files. */
 
 [data-theme="dark"] .divide-\[\#ececf5\] > :where(:not(:last-child)),
 [data-theme="dark"] .border-\[\#e6e6ee\],
@@ -395,6 +395,7 @@
 [data-theme="dark"] .bg-\[\#f7f7f9\],
 [data-theme="dark"] .bg-\[\#f7f7fa\],
 [data-theme="dark"] .disabled\:bg-\[\#f7f7fa\]:disabled,
+[data-theme="dark"] .hover\:bg-\[\#f7f7f9\]:hover,
 [data-theme="dark"] .hover\:bg-\[\#f7f7fa\]:hover,
 [data-theme="dark"] .read-only\:bg-\[\#f7f7fa\]:read-only {
   background-color: #1f2026;
@@ -1023,7 +1024,8 @@
 [data-theme="dark"] .hover\:text-rose-800:hover,
 [data-theme="dark"] .text-rose-500,
 [data-theme="dark"] .text-rose-600,
-[data-theme="dark"] .text-rose-700 {
+[data-theme="dark"] .text-rose-700,
+[data-theme="dark"] .text-rose-800 {
   color: var(--color-rose-300);
 }
 

@@ -16,7 +16,9 @@
  * - returns and voids kept out of sales and received, and drafts out of all;
  * - outstanding balances up to a date, and from earlier days;
  * - store isolation: every filter carries the session's organization and store;
- * - empty dates, pagination, transaction times and the page's own wiring.
+ * - empty dates, pagination, transaction times and the page's own wiring;
+ * - periods: calendar weeks, months and years, custom spans, their addresses,
+ *   and the day-by-day (or month-by-month) breakdown adding up to the totals.
  *
  * Run with: npm run verify:daily-sales-report
  */
@@ -24,6 +26,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   buildDailySalesReport,
+  buildReportBreakdown,
+  customReportRange,
   DAILY_REPORT_PAGE_SIZE,
   DAILY_REPORT_PATH,
   DAILY_REPORT_PAYMENT_METHODS,
@@ -31,17 +35,27 @@ import {
   dailyReportClock,
   dailyReportHref,
   dailyReportWhere,
+  dailyTransactionOrder,
   moneyCents,
   parseReportDay,
   parseReportPage,
+  parseReportRange,
+  REPORT_DAILY_BREAKDOWN_MAX_DAYS,
+  reportBreakdownUnit,
   reportDayInTimeZone,
   reportPagination,
+  reportRangeDays,
+  reportRangeFor,
+  reportRangeLabel,
   saleDateWindow,
+  saleDayOf,
   shiftReportDay,
+  shiftReportRange,
   summarizeDailySales,
   type DailyReportScope,
   type DailySalesFacts,
-  type DailyTransactionRecord
+  type DailyTransactionRecord,
+  type ReportRange
 } from "../apps/web/src/modules/sales/sale-daily-report";
 import {
   salePaymentMethodSchema,
@@ -145,10 +159,10 @@ function groupBy<K extends string>(rows: Row[], key: (row: Row) => K) {
   return [...groups.entries()];
 }
 
-/** The repository's five reads, over the in-memory rows, from the same filter objects. */
-function factsFor(rows: Row[], scope: DailyReportScope, day: string): DailySalesFacts {
-  const where = dailyReportWhere(scope, day);
-  const onDay = rows.filter((row) => matches(row, where.onDay));
+/** The repository's six reads, over the in-memory rows, from the same filter objects. */
+function factsFor(rows: Row[], scope: DailyReportScope, range: ReportRange): DailySalesFacts {
+  const where = dailyReportWhere(scope, range);
+  const onDay = rows.filter((row) => matches(row, where.inPeriod));
   const completed = rows.filter((row) => matches(row, where.completed));
   const outstanding = rows.filter((row) => matches(row, where.outstanding));
   const sums = (group: Row[]) => ({
@@ -162,6 +176,15 @@ function factsFor(rows: Row[], scope: DailyReportScope, day: string): DailySales
   });
 
   return {
+    byDate: groupBy(completed, (row) => row.saleDate.toISOString()).map(([, group]) => ({
+      count: group.length,
+      saleDate: group[0]!.saleDate,
+      sums: {
+        dueAmount: sums(group).dueAmount,
+        paidAmount: sums(group).paidAmount,
+        total: sums(group).total
+      }
+    })),
     byMethod: groupBy(completed, (row) => row.paymentMethod).map(([method, group]) => ({
       count: group.length,
       method,
@@ -187,16 +210,32 @@ function factsFor(rows: Row[], scope: DailyReportScope, day: string): DailySales
   };
 }
 
+/** The repository's orderBy, applied key by key: the same `dailyTransactionOrder` objects. */
+function byOrder(order: ReturnType<typeof dailyTransactionOrder>) {
+  return (a: Row, b: Row) => {
+    for (const clause of order) {
+      const key = Object.keys(clause)[0] as "createdAt" | "id" | "saleDate";
+      const [x, y] = [a[key], b[key]];
+      const difference =
+        x instanceof Date && y instanceof Date ? x.getTime() - y.getTime() : String(x).localeCompare(String(y));
+
+      if (difference !== 0) return difference;
+    }
+
+    return 0;
+  };
+}
+
 function transactionsFor(
   rows: Row[],
   scope: DailyReportScope,
-  day: string,
+  range: ReportRange,
   page: { skip: number; take: number }
 ): DailyTransactionRecord[] {
   return (
     rows
-      .filter((row) => matches(row, dailyReportWhere(scope, day).transactions))
-      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id))
+      .filter((row) => matches(row, dailyReportWhere(scope, range).transactions))
+      .sort(byOrder(dailyTransactionOrder(range)))
       .slice(page.skip, page.skip + page.take)
       // The repository's select: the customer's name and nothing else of theirs.
       .map((row) => ({
@@ -207,6 +246,7 @@ function transactionsFor(
         id: row.id,
         paidAmount: row.paidAmount,
         paymentMethod: row.paymentMethod,
+        saleDate: row.saleDate,
         saleNumber: row.saleNumber,
         status: row.status,
         total: row.total
@@ -248,6 +288,8 @@ function storedMidnight(day: string, timeZone: string) {
 }
 
 const D = "2026-10-27";
+/** One business day as a period — what every link before periods existed opens. */
+const day = (value: string): ReportRange => reportRangeFor("day", value);
 const A: DailyReportScope = { organizationId: "org_a", storeId: "store_a" };
 const B: DailyReportScope = { organizationId: "org_b", storeId: "store_b" };
 let serial = 0;
@@ -382,7 +424,7 @@ const rows: Row[] = [
 ];
 
 const clock = { now: new Date("2026-10-27T12:00:00Z"), timeZone: "Asia/Dhaka", today: D };
-const facts = factsFor(rows, A, D);
+const facts = factsFor(rows, A, day(D));
 const figures = summarizeDailySales(facts);
 const cents = (value: number) => Math.round(value * 100);
 
@@ -463,7 +505,7 @@ section("2. A sale's date is found wherever the server that saved it runs");
     `what parseSaleDate stores in this process's own timezone is found too (${parsed.toISOString()})`,
     inside(parsed, D)
   );
-  const windows = ["2026-10-26", D, "2026-10-28"].map(saleDateWindow);
+  const windows = ["2026-10-26", D, "2026-10-28"].map((value) => saleDateWindow(value));
   check(
     "consecutive days' windows meet exactly, with no gap and no overlap",
     windows[0]!.lt.getTime() === windows[1]!.gte.getTime() &&
@@ -614,11 +656,11 @@ section("7. Outstanding up to the date, and from earlier days");
   check(
     "a sale dated the 28th is not owed as of the 27th",
     !rows.some(
-      (row) => row.dueAmount === "75.00" && matches(row, dailyReportWhere(A, D).outstanding)
+      (row) => row.dueAmount === "75.00" && matches(row, dailyReportWhere(A, day(D)).outstanding)
     )
   );
   check("cancelled and returned dues are owed by nobody", o.totalCents === 101000);
-  const later = summarizeDailySales(factsFor(rows, A, "2026-10-30")).outstanding;
+  const later = summarizeDailySales(factsFor(rows, A, day("2026-10-30"))).outstanding;
   check(
     "by the 30th the 28th's 75.00 is outstanding too (1,085.00)",
     later.totalCents === 108500 && later.earlierCents === 108500 && later.thisDayCents === 0
@@ -635,7 +677,7 @@ section("7. Outstanding up to the date, and from earlier days");
 
 section("8. Store isolation");
 {
-  const where = dailyReportWhere(A, D);
+  const where = dailyReportWhere(A, day(D));
   check(
     "every filter carries this organization and this store",
     Object.values(where).every(
@@ -643,7 +685,7 @@ section("8. Store isolation");
     ),
     Object.keys(where)
   );
-  const seen = transactionsFor(rows, A, D, { skip: 0, take: 100 });
+  const seen = transactionsFor(rows, A, day(D), { skip: 0, take: 100 });
   check(
     "another shop's sale on the same day is not in this shop's rows",
     !seen.some((row) => row.total === "5000.00")
@@ -653,7 +695,7 @@ section("8. Store isolation");
     !seen.some((row) => row.total === "3000.00")
   );
   check("…nor in any total", figures.completed.totalCents === cents(2140.3));
-  const other = summarizeDailySales(factsFor(rows, B, D));
+  const other = summarizeDailySales(factsFor(rows, B, day(D)));
   check(
     "the other shop sees only its own sale",
     other.completed.count === 1 &&
@@ -672,13 +714,15 @@ section("8. Store isolation");
   );
   check(
     "the repository runs those same filters: by status over the day, by method and line discounts over completed",
-    report.includes("const where = dailyReportWhere(scope, day);") &&
-      report.includes("where: where.onDay") &&
-      (report.match(/where: where\.completed\b(?!WithDue)/g) ?? []).length === 1 &&
+    report.includes("const where = dailyReportWhere(scope, range);") &&
+      report.includes("where: where.inPeriod") &&
+      // by method and by date
+      (report.match(/where: where\.completed\b(?!WithDue)/g) ?? []).length === 2 &&
       report.includes("sale: where.completed") &&
       report.includes("where: where.completedWithDue") &&
       report.includes("where: where.outstanding") &&
-      report.includes("where: dailyReportWhere(scope, day).transactions")
+      report.includes("where: dailyReportWhere(scope, range).transactions") &&
+      report.includes("orderBy: dailyTransactionOrder(range)")
   );
   check(
     "…and selects only the customer's name",
@@ -702,9 +746,9 @@ section("8. Store isolation");
     page.includes("id: store.id") && page.includes("organizationId: store.organizationId")
   );
   check(
-    "…reading only the date, the page and print-all from the address",
+    "…reading only the period, its dates, the page and print-all from the address",
     (page.match(/params\.(\w+)/g) ?? []).every((use) =>
-      ["params.date", "params.page", "params.all"].includes(use)
+      ["params.date", "params.from", "params.to", "params.period", "params.page", "params.all"].includes(use)
     )
   );
   const service = read("apps/web/src/modules/sales/sale-daily-report.service.ts");
@@ -716,7 +760,7 @@ section("8. Store isolation");
 
 section("9. An empty date");
 {
-  const empty = summarizeDailySales(factsFor(rows, A, "2026-10-29"));
+  const empty = summarizeDailySales(factsFor(rows, A, day("2026-10-29")));
   check(
     "no sales: every day figure is zero",
     empty.transactionCount === 0 &&
@@ -746,6 +790,7 @@ section("9. An empty date");
     service.includes("pagination.take > 0 && pagination.total > 0")
   );
   const facts = {
+    byDate: [],
     byMethod: [],
     byStatus: [],
     completedLineDiscount: null,
@@ -772,11 +817,12 @@ section("10. Money in whole cents");
 
 section("11. The transaction table");
 {
-  const records = transactionsFor(rows, A, D, { skip: 0, take: 50 });
+  const records = transactionsFor(rows, A, day(D), { skip: 0, take: 50 });
   const report = buildDailySalesReport({
     ...clock,
     currency: "BDT",
-    day: D,
+    dateGroups: facts.byDate,
+    range: day(D),
     figures,
     pagination: reportPagination(figures.transactionCount, 1, false),
     records,
@@ -810,7 +856,8 @@ section("11. The transaction table");
   const lateSaved = buildDailySalesReport({
     ...clock,
     currency: "BDT",
-    day: D,
+    dateGroups: facts.byDate,
+    range: day(D),
     figures,
     pagination: reportPagination(1, 1, false),
     records: [{ ...records[0]!, completedAt: new Date("2026-10-27T18:15:00Z") }],
@@ -824,7 +871,8 @@ section("11. The transaction table");
   const lateEvening = buildDailySalesReport({
     ...clock,
     currency: "BDT",
-    day: D,
+    dateGroups: facts.byDate,
+    range: day(D),
     figures,
     pagination: reportPagination(1, 1, false),
     records: [{ ...records[0]!, completedAt: new Date("2026-10-27T17:30:00Z") }],
@@ -838,7 +886,8 @@ section("11. The transaction table");
   const unfinished = buildDailySalesReport({
     ...clock,
     currency: "BDT",
-    day: D,
+    dateGroups: facts.byDate,
+    range: day(D),
     figures,
     pagination: reportPagination(1, 1, false),
     records: [{ ...records[0]!, completedAt: null }],
@@ -851,15 +900,18 @@ section("11. The transaction table");
         records[0]!.createdAt
       )
   );
-  check("the day reads in words", report.dayLabel === "Tuesday, October 27, 2026");
+  check("the day reads in words", report.rangeLabel === "Tuesday, October 27, 2026");
   check(
     "today, not the future",
-    report.isToday &&
+    report.isOpen &&
+      report.noun === "day" &&
+      report.breakdown.length === 0 &&
       !report.isFuture &&
       buildDailySalesReport({
         ...clock,
         currency: "BDT",
-        day: "2026-10-30",
+        dateGroups: [],
+        range: day("2026-10-30"),
         figures,
         pagination: reportPagination(0, 1, false),
         records: [],
@@ -905,13 +957,13 @@ section("12. Pagination");
   );
   check(
     "links carry the date, and page or all",
-    dailyReportHref(D) === `${DAILY_REPORT_PATH}?date=${D}` &&
-      dailyReportHref(D, { page: 2 }) === `${DAILY_REPORT_PATH}?date=${D}&page=2` &&
-      dailyReportHref(D, { all: true }) === `${DAILY_REPORT_PATH}?date=${D}&all=1`
+    dailyReportHref(day(D)) === `${DAILY_REPORT_PATH}?date=${D}` &&
+      dailyReportHref(day(D), { page: 2 }) === `${DAILY_REPORT_PATH}?date=${D}&page=2` &&
+      dailyReportHref(day(D), { all: true }) === `${DAILY_REPORT_PATH}?date=${D}&all=1`
   );
   check(
     "the transaction query takes the page it is given",
-    transactionsFor(rows, A, D, { skip: 5, take: 50 }).length === 2
+    transactionsFor(rows, A, day(D), { skip: 5, take: 50 }).length === 2
   );
 }
 
@@ -921,21 +973,24 @@ section("13. The page: states, print, navigation");
   const view = read("apps/web/src/modules/sales/components/daily-sales-report.tsx");
   const print = read("apps/web/src/modules/sales/components/daily-sales-report-print.tsx");
   check(
-    "loading: a skeleton while the day is read, keyed so a new date shows it again",
-    /<Suspense\s+fallback=\{<DailySalesReportSkeleton \/>\}\s+key=\{`\$\{day\}:\$\{page\}:\$\{all \? "all" : ""\}`\}\s*>/.test(
+    "loading: a skeleton while the period is read, keyed so a new period shows it again",
+    /<Suspense\s+fallback=\{<DailySalesReportSkeleton \/>\}\s+key=\{`\$\{range\.period\}:\$\{range\.from\}:\$\{range\.to\}:\$\{page\}:\$\{all \? "all" : ""\}`\}\s*>/.test(
       page
     )
   );
   check(
     "an invalid date is an error state, not a guess",
-    page.includes("parseReportDay(asked)") && page.includes('title="That isn\'t a valid date"')
+    page.includes("parseReportRange(") && page.includes('title="That isn\'t a valid date"')
   );
   check(
     "a failed read is an error state, with the reason logged and not shown",
     view.includes("console.error(`[sales] daily report failed: ${errorForLog(error)}`);") &&
       view.includes('title="The report could not be loaded"')
   );
-  check("an empty day says so", view.includes("No sales on {report.dayLabel}"));
+  check(
+    "an empty period says so",
+    view.includes('No sales {report.noun === "day" ? "on" : "in"} {report.rangeLabel}')
+  );
   check(
     "Print and Save as PDF open the browser's dialog over a copy portalled under <body>",
     print.includes("window.print()") &&
@@ -959,10 +1014,262 @@ section("13. The page: states, print, navigation");
   );
 }
 
+section("14. Periods: a week, a month, a year, or any span of days");
+{
+  const week = reportRangeFor("week", D);
+  check(
+    "a week runs Saturday to Friday around the day (Tue Oct 27 → Sat 24 – Fri 30)",
+    week.from === "2026-10-24" && week.to === "2026-10-30" && reportRangeDays(week) === 7,
+    week
+  );
+  check(
+    "a Saturday starts its own week, a Friday ends it",
+    reportRangeFor("week", "2026-10-24").from === "2026-10-24" &&
+      reportRangeFor("week", "2026-10-30").from === "2026-10-24" &&
+      reportRangeFor("week", "2026-10-31").from === "2026-10-31"
+  );
+  check(
+    "a week can cross a month and a year",
+    reportRangeFor("week", "2027-01-01").from === "2026-12-26" &&
+      reportRangeFor("week", "2027-01-01").to === "2027-01-01"
+  );
+  check(
+    "a month is the calendar month, leap February included",
+    reportRangeFor("month", D).from === "2026-10-01" &&
+      reportRangeFor("month", D).to === "2026-10-31" &&
+      reportRangeFor("month", "2026-02-10").to === "2026-02-28" &&
+      reportRangeFor("month", "2028-02-10").to === "2028-02-29" &&
+      reportRangeFor("month", "2026-12-31").to === "2026-12-31"
+  );
+  check(
+    "a year is January to December: 365 days, 366 in a leap year",
+    reportRangeFor("year", D).from === "2026-01-01" &&
+      reportRangeFor("year", D).to === "2026-12-31" &&
+      reportRangeDays(reportRangeFor("year", D)) === 365 &&
+      reportRangeDays(reportRangeFor("year", "2028-06-01")) === 366
+  );
+  check(
+    "a custom span takes its two days in either order",
+    JSON.stringify(customReportRange("2026-10-28", "2026-10-20")) ===
+      JSON.stringify({ from: "2026-10-20", period: "custom", to: "2026-10-28" })
+  );
+
+  const today = D;
+  check(
+    "no period in the address is one day; no date is today",
+    JSON.stringify(parseReportRange({}, today)) === JSON.stringify(day(today)) &&
+      JSON.stringify(parseReportRange({ period: "nonsense" }, today)) === JSON.stringify(day(today))
+  );
+  check(
+    "a bad date or a half-given custom span is refused, never guessed",
+    parseReportRange({ date: "2026-02-30" }, today) === null &&
+      parseReportRange({ date: "2026-02-30", period: "month" }, today) === null &&
+      parseReportRange({ from: "2026-10-01", period: "custom" }, today) === null &&
+      parseReportRange({ from: "2026-10-01", period: "custom", to: "tomorrow" }, today) === null
+  );
+  const ranges: ReportRange[] = [
+    day(D),
+    week,
+    reportRangeFor("month", D),
+    reportRangeFor("year", D),
+    customReportRange("2026-09-15", D)
+  ];
+  check(
+    "every period's address reads back to the same period",
+    ranges.every((range) => {
+      const query = new URLSearchParams(dailyReportHref(range).split("?")[1]);
+      const back = parseReportRange(Object.fromEntries(query), today);
+      return JSON.stringify(back) === JSON.stringify(range);
+    }),
+    ranges.map((range) => dailyReportHref(range))
+  );
+  check(
+    "page and print-all ride along on any period",
+    dailyReportHref(week, { page: 2 }) ===
+      `${DAILY_REPORT_PATH}?period=week&date=2026-10-24&page=2` &&
+      dailyReportHref(customReportRange("2026-10-01", D), { all: true }) ===
+        `${DAILY_REPORT_PATH}?period=custom&from=2026-10-01&to=${D}&all=1`
+  );
+  const january = reportRangeFor("month", "2027-01-15");
+  const custom = customReportRange("2026-10-20", D);
+  check(
+    "the arrows step a whole period: a month back from January is December",
+    shiftReportRange(january, -1).from === "2026-12-01" &&
+      shiftReportRange(january, -1).to === "2026-12-31" &&
+      shiftReportRange(week, 1).from === "2026-10-31" &&
+      shiftReportRange(reportRangeFor("year", D), -1).from === "2025-01-01" &&
+      shiftReportRange(day(D), 1).from === "2026-10-28"
+  );
+  check(
+    "a custom span steps by its own length, to the span just before it",
+    shiftReportRange(custom, -1).to === shiftReportDay(custom.from, -1) &&
+      reportRangeDays(shiftReportRange(custom, -1)) === reportRangeDays(custom)
+  );
+  check(
+    "periods read in words",
+    reportRangeLabel(reportRangeFor("month", D)) === "October 2026" &&
+      reportRangeLabel(reportRangeFor("year", D)) === "2026" &&
+      reportRangeLabel(day(D)) === "Tuesday, October 27, 2026" &&
+      /Oct 24\s?–\s?30, 2026/u.test(reportRangeLabel(week)),
+    reportRangeLabel(week)
+  );
+
+  const window = saleDateWindow("2026-10-26", "2026-10-28");
+  check(
+    "a period's window runs from its first day's start to its last day's end",
+    window.gte.getTime() === saleDateWindow("2026-10-26").gte.getTime() &&
+      window.lt.getTime() === saleDateWindow("2026-10-28").lt.getTime()
+  );
+  check(
+    "a stored sale date reads back as its business day, whichever server saved it",
+    ["UTC", "Asia/Dhaka", "Pacific/Fiji", "Pacific/Honolulu", "America/Los_Angeles"].every(
+      (zone) => saleDayOf(storedMidnight(D, zone)) === D
+    )
+  );
+
+  const span = customReportRange("2026-10-26", "2026-10-28");
+  const spanFigures = summarizeDailySales(factsFor(rows, A, span));
+  const singles = ["2026-10-26", D, "2026-10-28"].map((value) =>
+    summarizeDailySales(factsFor(rows, A, day(value)))
+  );
+  const sum = (pick: (figures: typeof spanFigures) => number) =>
+    singles.reduce((total, figures) => total + pick(figures), 0);
+  check(
+    "three days together are the three days added up: count, billed, received, due",
+    spanFigures.completed.count === sum((f) => f.completed.count) &&
+      spanFigures.completed.totalCents === sum((f) => f.completed.totalCents) &&
+      spanFigures.completed.paidCents === sum((f) => f.completed.paidCents) &&
+      spanFigures.completed.dueCents === sum((f) => f.completed.dueCents) &&
+      spanFigures.returned.count === sum((f) => f.returned.count) &&
+      spanFigures.cancelled.count === sum((f) => f.cancelled.count),
+    spanFigures.completed
+  );
+  check(
+    "…which is 8 completed sales billing 2,445.30",
+    spanFigures.completed.count === 8 && spanFigures.completed.totalCents === cents(2445.3)
+  );
+  check(
+    "…and every payment method too",
+    spanFigures.methods.every(
+      (row) =>
+        row.paidCents ===
+        singles.reduce(
+          (total, figures) =>
+            total + (figures.methods.find((entry) => entry.method === row.method)?.paidCents ?? 0),
+          0
+        )
+    )
+  );
+  check(
+    "outstanding up to the period's end: what the span owes, and nothing from before it",
+    spanFigures.outstanding.totalCents === 108500 &&
+      spanFigures.outstanding.thisDayCents === 108500 &&
+      spanFigures.outstanding.earlierCents === 0,
+    spanFigures.outstanding
+  );
+  check(
+    "another store's sales are in no period of this one",
+    summarizeDailySales(factsFor(rows, A, reportRangeFor("year", D))).completed.totalCents ===
+      spanFigures.completed.totalCents
+  );
+
+  const spanFacts = factsFor(rows, A, customReportRange("2026-10-26", "2026-10-29"));
+  const breakdown = buildReportBreakdown(
+    customReportRange("2026-10-26", "2026-10-29"),
+    spanFacts.byDate
+  );
+  check(
+    "the breakdown has every day of the span, the empty one at zero",
+    breakdown.map((row) => row.key).join() === "2026-10-26,2026-10-27,2026-10-28,2026-10-29" &&
+      breakdown[3]?.count === 0 &&
+      breakdown[3]?.totalCents === 0,
+    breakdown.map((row) => `${row.key}:${row.count}`)
+  );
+  check(
+    "a sale saved by a Dhaka server is counted on its own day, not the day before",
+    breakdown[0]?.count === 2 && breakdown[1]?.count === 5 && breakdown[2]?.count === 1
+  );
+  check(
+    "each day's row is that day's own report",
+    breakdown.every((row, index) => {
+      const single = summarizeDailySales(factsFor(rows, A, day(row.key)));
+      return (
+        row.totalCents === single.completed.totalCents &&
+        row.paidCents === single.completed.paidCents &&
+        row.dueCents === single.completed.dueCents &&
+        row.href === dailyReportHref(day(row.key)) &&
+        index >= 0
+      );
+    })
+  );
+  const spanCompleted = summarizeDailySales(spanFacts).completed;
+  check(
+    "the rows add up to the period's totals",
+    breakdown.reduce((total, row) => total + row.totalCents, 0) === spanCompleted.totalCents &&
+      breakdown.reduce((total, row) => total + row.paidCents, 0) === spanCompleted.paidCents &&
+      breakdown.reduce((total, row) => total + row.count, 0) === spanCompleted.count
+  );
+  check(
+    `by day up to ${REPORT_DAILY_BREAKDOWN_MAX_DAYS} days, by month past it, and none for a single day`,
+    reportBreakdownUnit(day(D)) === null &&
+      reportBreakdownUnit(reportRangeFor("month", D)) === "day" &&
+      reportBreakdownUnit(customReportRange("2026-09-01", "2026-11-01")) === "day" &&
+      reportBreakdownUnit(customReportRange("2026-09-01", "2026-11-02")) === "month" &&
+      reportBreakdownUnit(reportRangeFor("year", D)) === "month"
+  );
+  const year = reportRangeFor("year", D);
+  const byMonth = buildReportBreakdown(year, factsFor(rows, A, year).byDate);
+  check(
+    "a year is twelve months, October holding all of this store's sales",
+    byMonth.length === 12 &&
+      byMonth[9]?.key === "2026-10" &&
+      byMonth[9]?.label === "October 2026" &&
+      byMonth[9]?.totalCents === spanFigures.completed.totalCents &&
+      byMonth[9]?.href === dailyReportHref(reportRangeFor("month", D)) &&
+      byMonth.filter((row) => row.count).length === 1
+  );
+
+  const spanRecords = transactionsFor(rows, A, span, { skip: 0, take: 50 });
+  const spanReport = buildDailySalesReport({
+    ...clock,
+    currency: "BDT",
+    dateGroups: factsFor(rows, A, span).byDate,
+    figures: spanFigures,
+    pagination: reportPagination(spanFigures.transactionCount, 1, false),
+    range: span,
+    records: spanRecords,
+    storeName: "Worzen"
+  });
+  const order = spanReport.transactions.map((row) => row.date);
+  check(
+    "across days the table runs by day: the 26th, then the 27th, then the 28th",
+    order.join("|") ===
+      [...order].sort((a, b) => Date.parse(a) - Date.parse(b)).join("|") &&
+      order[0] === "Oct 26, 2026" &&
+      order.at(-1) === "Oct 28, 2026",
+    order
+  );
+  check(
+    "a single day keeps its old order — oldest first, wherever each sale was saved",
+    JSON.stringify(dailyTransactionOrder(day(D))) ===
+      JSON.stringify([{ createdAt: "asc" }, { id: "asc" }])
+  );
+  check(
+    "a period names itself as one, and knows today is inside it",
+    spanReport.noun === "period" &&
+      spanReport.isOpen &&
+      !spanReport.isFuture &&
+      spanReport.days === 3 &&
+      spanReport.breakdownUnit === "day" &&
+      spanReport.breakdown.length === 3
+  );
+}
+
 const sample = buildDailySalesReport({
   ...clock,
   currency: "BDT",
-  day: D,
+  dateGroups: facts.byDate,
+  range: day(D),
   figures,
   pagination: reportPagination(7, 1, false),
   records: [],

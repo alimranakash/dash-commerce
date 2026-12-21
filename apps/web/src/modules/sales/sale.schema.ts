@@ -4,6 +4,8 @@ import { SALE_DISCOUNT_MAX_PERCENT, SALE_DISCOUNT_TYPES } from "./sale-discount"
 export const saleTypeSchema = z.enum(["ONLINE", "OFFLINE"]);
 export const saleStatusSchema = z.enum(["DRAFT", "COMPLETED", "CANCELLED", "RETURNED"]);
 export const salePaymentStatusSchema = z.enum(["PAID", "PARTIAL", "UNPAID"]);
+/** The sales list's payment filter: one payment status, or `DUE`, any sale still owed money. */
+export const salePaymentFilterSchema = z.enum(["PAID", "PARTIAL", "UNPAID", "DUE"]);
 export const salePaymentMethodSchema = z.enum(["CASH", "CARD", "BKASH", "NAGAD", "BANK", "COD", "OTHER"]);
 /**
  * The loyalty box on the form: ticked (`in`), shown and left empty (`out`), or
@@ -62,6 +64,7 @@ export const updateSaleSchema = saleBaseSchema;
 export type SaleType = z.infer<typeof saleTypeSchema>;
 export type SaleStatus = z.infer<typeof saleStatusSchema>;
 export type SalePaymentStatus = z.infer<typeof salePaymentStatusSchema>;
+export type SalePaymentFilter = z.infer<typeof salePaymentFilterSchema>;
 export type SalePaymentMethod = z.infer<typeof salePaymentMethodSchema>;
 export type CreateSaleInput = z.infer<typeof createSaleSchema>;
 export type UpdateSaleInput = z.infer<typeof updateSaleSchema>;

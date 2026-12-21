@@ -1,5 +1,6 @@
 import type { Prisma } from "@dash/db";
 import { PlanFeatureError } from "../billing/subscription-limits";
+import { moneyToCents, returnedNetGoodsCents } from "../sales/sale-return";
 import { appendLoyaltyLedgerEntry, type LoyaltyLedgerWrite } from "./loyalty.ledger";
 import {
   LoyaltyError,
@@ -200,6 +201,16 @@ export async function reconcileSaleLoyalty(
         }
       },
       paymentStatus: true,
+      // Live returns only: a cancelled one gave its goods back to the sale.
+      returns: {
+        select: {
+          discountAmount: true,
+          goodsAmount: true
+        },
+        where: {
+          status: "COMPLETED"
+        }
+      },
       saleDate: true,
       status: true,
       subtotal: true
@@ -263,6 +274,12 @@ export async function reconcileSaleLoyalty(
         discount: sale.discount.toString(),
         id: sale.id,
         paymentStatus: sale.paymentStatus,
+        returnedGoodsCents: returnedNetGoodsCents(
+          sale.returns.map((saleReturn) => ({
+            discountCents: moneyToCents(saleReturn.discountAmount) ?? 0,
+            goodsCents: moneyToCents(saleReturn.goodsAmount) ?? 0
+          }))
+        ),
         saleDate: sale.saleDate,
         status: sale.status,
         subtotal: sale.subtotal.toString()

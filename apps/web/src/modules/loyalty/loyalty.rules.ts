@@ -532,6 +532,11 @@ export type SaleLoyaltyFacts = {
     discount: string;
     id: string;
     paymentStatus: string;
+    /**
+     * Goods value, net of the sale discount, that the sale's live returns
+     * took back — earned on no longer. Absent means none came back.
+     */
+    returnedGoodsCents?: number | undefined;
     saleDate: Date;
     status: string;
     /** Goods after line discounts — tax and shipping are not in it. */
@@ -599,6 +604,7 @@ export function planSaleLoyalty(
             bundleDiscountAmount: "0",
             couponCoversShipping: false,
             discountAmount: sale.discount,
+            returnedGoodsCents: sale.returnedGoodsCents,
             subtotalAmount: sale.subtotal
           }),
           amountPerPoint

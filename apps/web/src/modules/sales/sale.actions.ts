@@ -10,10 +10,18 @@ import { createCounterCustomer, getCustomerPickRecords } from "../customers/cust
 import { LoyaltyError } from "../loyalty/loyalty.rules";
 import { enrollCustomerAtCounter } from "../loyalty/loyalty.service";
 import { errorForLog } from "../notifications/notifications.redact";
-import { requireStore } from "../stores/queries";
+import { requireStore, requireStoreManager, StoreAccessError } from "../stores/queries";
 import { toSaleCustomerOption, type SaleCustomerOption } from "./sale-customer";
 import { receiptHref } from "./sale-receipt";
-import { createSale, updateSale, voidSale } from "./sale.service";
+import { SaleReturnError } from "./sale-return";
+import {
+  createSale,
+  deleteSale,
+  recordSalePayment,
+  SaleDeleteError,
+  updateSale,
+  voidSale
+} from "./sale.service";
 import type { CreateSaleInput } from "./sale.schema";
 
 export type SaleActionState = {
@@ -99,12 +107,79 @@ export async function voidSaleAction(saleId: string): Promise<GatedResult> {
     return { lockedFeature: "sales" };
   }
 
-  await voidSale(await contextFromStore(store), saleId);
+  let refusal: string | null = null;
+
+  try {
+    await voidSale(await contextFromStore(store), saleId);
+  } catch (error) {
+    // A sale its returns have locked: said on the sale's page, beside them.
+    if (!(error instanceof SaleReturnError)) throw error;
+    refusal = error.message;
+  }
 
   revalidatePath("/dashboard/sales");
   revalidatePath(`/dashboard/sales/${saleId}`);
   revalidatePath("/dashboard/products");
+
+  if (refusal) {
+    redirect(`/dashboard/sales/${saleId}?error=${encodeURIComponent(refusal)}`);
+  }
+
   redirect("/dashboard/sales?voided=1");
+}
+
+/**
+ * Deletes a draft or a voided sale for good. The one manager-only action in this
+ * file: counter work (selling, voiding, returns, payments) is every member's,
+ * but erasing a sale from the record is the owner's or an admin's. Not plan
+ * gated, as removing never is. Refusals come back on the list, since the sale's
+ * own page is gone once it succeeds.
+ */
+export async function deleteSaleAction(saleId: string) {
+  let refusal: string | null = null;
+
+  try {
+    const { store } = await requireStoreManager();
+
+    await deleteSale(await contextFromStore(store), saleId);
+  } catch (error) {
+    if (!(error instanceof SaleDeleteError) && !(error instanceof StoreAccessError)) throw error;
+    refusal = error.message;
+  }
+
+  revalidatePath("/dashboard/sales");
+  revalidatePath(`/dashboard/sales/${saleId}`);
+
+  if (refusal) {
+    redirect(`/dashboard/sales?error=${encodeURIComponent(refusal)}`);
+  }
+
+  redirect("/dashboard/sales?deleted=1");
+}
+
+/**
+ * A payment taken on a sale its returns have locked, so a balance can still be
+ * settled without reopening the sale. Ordinary counter work, like the sale.
+ */
+export async function recordSalePaymentFormAction(
+  saleId: string,
+  _state: SaleActionState,
+  formData: FormData
+): Promise<SaleActionState> {
+  const store = await requireStore();
+
+  try {
+    await requirePlanFeature(store.id, "sales");
+    await recordSalePayment(await contextFromStore(store), saleId, {
+      amount: stringValue(formData.get("amount"))
+    });
+  } catch (error) {
+    return saleErrorState(error);
+  }
+
+  revalidatePath("/dashboard/sales");
+  revalidatePath(`/dashboard/sales/${saleId}`);
+  redirect(`/dashboard/sales/${saleId}?paid=1`);
 }
 
 /*

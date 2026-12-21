@@ -55,7 +55,10 @@ const EXPECTED_GUARDS: Record<string, GuardExpectation> = {
   "products/product-taxonomy.actions.ts": "member",
   "products/product.actions.ts": "member",
   "purchases/purchase.actions.ts": "member",
-  "sales/sale.actions.ts": "member",
+  // Counter work is every member's; deleting a sale from the record is a manager's.
+  "sales/sale.actions.ts": "mixed",
+  // A return is counter work, like the sale it comes from.
+  "sales/sale-return.actions.ts": "member",
   "settings/settings.actions.ts": "manager",
   "shipping/shipping.actions.ts": "manager",
   "staff/staff.actions.ts": "manager",

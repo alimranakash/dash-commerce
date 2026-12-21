@@ -16,7 +16,16 @@ import {
   getSalesForStore,
   type SaleFilters
 } from "./sale.repository";
+import { parseSaleDate } from "./sale-date";
 import { saleDiscountCents, type SaleDiscountType } from "./sale-discount";
+import {
+  centsToMoney as returnCentsToMoney,
+  moneyToCents as storedMoneyToCents,
+  SALE_LOCKED_BY_RETURNS_MESSAGE,
+  salePaymentStatusFor,
+  SaleReturnError
+} from "./sale-return";
+import { recordSalePaymentSchema, type RecordSalePaymentInput } from "./sale-return.schema";
 import {
   createSaleSchema,
   updateSaleSchema,
@@ -50,6 +59,11 @@ type PreparedSaleItem = {
 
 export async function createSale(context: SaleContext, input: CreateSaleInput) {
   const data = createSaleSchema.parse(input);
+
+  if (data.status === "RETURNED") {
+    throw new SaleReturnError(RECORD_A_RETURN_MESSAGE);
+  }
+
   // Read before the transaction, as an order's are: the store's settings and
   // plan, never from inside it — and the variant tables' DDL with them.
   const loyalty = await prepareSaleLoyalty(context.storeId);
@@ -131,6 +145,14 @@ export async function updateSale(context: SaleContext, saleId: string, input: Up
 
     if (!existing) {
       return null;
+    }
+
+    await assertNoLiveReturns(tx, saleId);
+
+    // A return is recorded line by line, with its refund and what went back on
+    // the shelf; a status switched by hand would do none of that.
+    if (data.status === "RETURNED" && existing.status !== "RETURNED") {
+      throw new SaleReturnError(RECORD_A_RETURN_MESSAGE);
     }
 
     if (data.customerId) {
@@ -220,6 +242,9 @@ export async function voidSale(context: SaleContext, saleId: string) {
       return false;
     }
 
+    // Voiding would put back units a return already put back, and leave its refund standing.
+    await assertNoLiveReturns(tx, saleId);
+
     if (existing.status === "COMPLETED") {
       await restoreProductStock(tx, context.organizationId, context.storeId, saleId, existing.items);
     }
@@ -240,6 +265,156 @@ export async function voidSale(context: SaleContext, saleId: string) {
 
     return true;
   });
+}
+
+/** A delete the sale's state does not allow, said to the seller as it is. */
+export class SaleDeleteError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SaleDeleteError";
+  }
+}
+
+/**
+ * Removes a draft or a cancelled sale for good, lines and all. Only those two:
+ * a draft never moved stock, money or points, and a cancelled sale has already
+ * given all of it back when it was voided, so deleting either changes nothing
+ * but the list. A live sale is voided first, because voiding is what puts its
+ * stock and points back. A sale with any return on record is kept, cancelled,
+ * as the record of what was handed back. Its stock movements stay too: they are
+ * the product's history, not the sale's.
+ */
+export async function deleteSale(context: SaleContext, saleId: string) {
+  return prisma.$transaction(async (tx) => {
+    if (!(await lockSale(tx, context, saleId))) {
+      throw new SaleDeleteError("Sale not found.");
+    }
+
+    const sale = await tx.sale.findFirst({
+      select: {
+        _count: { select: { returns: true } },
+        saleNumber: true,
+        status: true
+      },
+      where: {
+        id: saleId,
+        organizationId: context.organizationId,
+        storeId: context.storeId
+      }
+    });
+
+    if (!sale) {
+      throw new SaleDeleteError("Sale not found.");
+    }
+
+    if (sale.status !== "DRAFT" && sale.status !== "CANCELLED") {
+      throw new SaleDeleteError(`${sale.saleNumber} is ${sale.status.toLowerCase()}: void it first, which puts its items back in stock, then delete it.`);
+    }
+
+    if (sale._count.returns > 0) {
+      throw new SaleDeleteError(`${sale.saleNumber} has returns on record, so it is kept as a cancelled sale.`);
+    }
+
+    await tx.sale.delete({
+      where: {
+        id: saleId
+      }
+    });
+
+    return { saleNumber: sale.saleNumber };
+  });
+}
+
+/**
+ * Takes a payment on a completed sale without reopening it: the amount is
+ * added to what was paid and taken off what is owed, never more than is owed.
+ *
+ * This is how a balance is settled on a sale its returns have locked — an
+ * edit would rebuild the lines the returns name — and it touches nothing but
+ * the payment: not the lines, not the stock, not the payment method, which
+ * stays the one the sale was made with. The points follow, since a sale
+ * earns once it is paid.
+ */
+export async function recordSalePayment(context: SaleContext, saleId: string, input: RecordSalePaymentInput) {
+  const data = recordSalePaymentSchema.parse(input);
+  const amountCents = storedMoneyToCents(data.amount) ?? 0;
+  const loyalty = await prepareSaleLoyalty(context.storeId);
+
+  return prisma.$transaction(async (tx) => {
+    if (!(await lockSale(tx, context, saleId))) {
+      throw new SaleReturnError("Sale not found.");
+    }
+
+    const sale = await tx.sale.findFirst({
+      select: {
+        dueAmount: true,
+        paidAmount: true,
+        status: true
+      },
+      where: {
+        id: saleId,
+        organizationId: context.organizationId,
+        storeId: context.storeId
+      }
+    });
+
+    if (!sale) {
+      throw new SaleReturnError("Sale not found.");
+    }
+
+    if (sale.status !== "COMPLETED" && sale.status !== "RETURNED") {
+      throw new SaleReturnError("Only a completed sale can take a payment.");
+    }
+
+    const dueCents = storedMoneyToCents(sale.dueAmount) ?? 0;
+
+    if (dueCents <= 0) {
+      throw new SaleReturnError("Nothing is owed on this sale.");
+    }
+
+    if (amountCents > dueCents) {
+      throw new SaleReturnError(`Only ${returnCentsToMoney(dueCents)} is still owed on this sale.`);
+    }
+
+    const paidCents = (storedMoneyToCents(sale.paidAmount) ?? 0) + amountCents;
+    const remainingCents = dueCents - amountCents;
+
+    await tx.sale.update({
+      data: {
+        dueAmount: returnCentsToMoney(remainingCents),
+        paidAmount: returnCentsToMoney(paidCents),
+        paymentStatus: salePaymentStatusFor(paidCents, remainingCents)
+      },
+      where: {
+        id: saleId
+      }
+    });
+
+    await reconcileSaleLoyalty(tx, context.storeId, saleId, loyalty);
+
+    return { dueCents: remainingCents, paidCents };
+  });
+}
+
+const RECORD_A_RETURN_MESSAGE =
+  "To take items back, record a return from the sale's page — it puts them back in stock and records the refund.";
+
+/**
+ * Refuses an edit or a void of a sale its live returns depend on. Read under
+ * the sale's row lock, which recording a return also takes, so a return and an
+ * edit of one sale can never interleave.
+ */
+async function assertNoLiveReturns(tx: TransactionClient, saleId: string) {
+  const live = await tx.saleReturn.count({
+    where: {
+      saleId,
+      status: "COMPLETED"
+    }
+  });
+
+  if (live > 0) {
+    throw new SaleReturnError(SALE_LOCKED_BY_RETURNS_MESSAGE);
+  }
 }
 
 function saleOptIn(
@@ -580,16 +755,6 @@ function paymentStatusFromCents(totalCents: number, paidCents: number): SalePaym
   if (paidCents <= 0) return "UNPAID";
   if (paidCents >= totalCents) return "PAID";
   return "PARTIAL";
-}
-
-function parseSaleDate(value: string) {
-  const date = new Date(`${value}T00:00:00`);
-
-  if (Number.isNaN(date.getTime())) {
-    throw new Error("Use a valid sale date.");
-  }
-
-  return date;
 }
 
 function moneyToCents(value: string) {

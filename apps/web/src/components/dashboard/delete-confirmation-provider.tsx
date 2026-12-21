@@ -4,14 +4,23 @@ import { createContext, useContext, useEffect, useState, useTransition, type Rea
 
 type DeleteAction = (formData: FormData) => void | Promise<void>;
 
+/** What the dialog says. Anything left out keeps the generic "Delete Item" wording. */
+export type DeleteConfirmationCopy = {
+  confirmLabel?: string | undefined;
+  description?: string | undefined;
+  pendingLabel?: string | undefined;
+  title?: string | undefined;
+};
+
 type DeleteConfirmationContextValue = {
-  confirmDelete: (action: DeleteAction) => void;
+  confirmDelete: (action: DeleteAction, copy?: DeleteConfirmationCopy) => void;
 };
 
 const DeleteConfirmationContext = createContext<DeleteConfirmationContextValue | null>(null);
 
 export function DeleteConfirmationProvider({ children }: { children: ReactNode }) {
   const [pendingAction, setPendingAction] = useState<DeleteAction | null>(null);
+  const [copy, setCopy] = useState<DeleteConfirmationCopy>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [, startTransition] = useTransition();
@@ -73,8 +82,9 @@ export function DeleteConfirmationProvider({ children }: { children: ReactNode }
   return (
     <DeleteConfirmationContext.Provider
       value={{
-        confirmDelete: (action) => {
+        confirmDelete: (action, nextCopy) => {
           setError(null);
+          setCopy(nextCopy ?? {});
           setPendingAction(() => action);
         }
       }}
@@ -90,13 +100,15 @@ export function DeleteConfirmationProvider({ children }: { children: ReactNode }
             onMouseDown={(event) => event.stopPropagation()}
             role="dialog"
           >
-            <h2 id="delete-confirmation-title">Delete Item</h2>
-            <p id="delete-confirmation-description">Are you sure you want to delete this item?<br />This action cannot be undone.</p>
+            <h2 id="delete-confirmation-title">{copy.title ?? "Delete Item"}</h2>
+            <p id="delete-confirmation-description">
+              {copy.description ?? <>Are you sure you want to delete this item?<br />This action cannot be undone.</>}
+            </p>
             {error ? <p className="form-error">{error}</p> : null}
             <div className="dashboard-confirm-actions">
               <button className="dashboard-modal-cancel" disabled={submitting} onClick={closeDialog} type="button">Cancel</button>
               <button className="dashboard-modal-delete" disabled={submitting} onClick={executeDelete} type="button">
-                {submitting ? "Deleting..." : "Delete"}
+                {submitting ? (copy.pendingLabel ?? "Deleting...") : (copy.confirmLabel ?? "Delete")}
               </button>
             </div>
           </section>

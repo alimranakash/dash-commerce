@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { useUpgradePrompt } from "../../modules/billing/components/plan-upgrade-provider";
-import { useDeleteConfirmation } from "./delete-confirmation-provider";
+import { useDeleteConfirmation, type DeleteConfirmationCopy } from "./delete-confirmation-provider";
 import type { GatedResult } from "../../modules/billing/plan-features";
 
 type DeleteConfirmationButtonProps = {
@@ -10,10 +10,12 @@ type DeleteConfirmationButtonProps = {
   ariaLabel: string;
   children: ReactNode;
   className?: string;
+  /** The dialog's wording, for an action that is not simply "delete this item". */
+  confirm?: DeleteConfirmationCopy | undefined;
   title?: string;
 };
 
-export function DeleteConfirmationButton({ action, ariaLabel, children, className, title }: DeleteConfirmationButtonProps) {
+export function DeleteConfirmationButton({ action, ariaLabel, children, className, confirm, title }: DeleteConfirmationButtonProps) {
   const { confirmDelete } = useDeleteConfirmation();
   const { openUpgrade } = useUpgradePrompt();
 
@@ -29,7 +31,7 @@ export function DeleteConfirmationButton({ action, ariaLabel, children, classNam
   }
 
   return (
-    <button aria-label={ariaLabel} className={className} onClick={() => confirmDelete(run)} title={title} type="button">
+    <button aria-label={ariaLabel} className={className} onClick={() => confirmDelete(run, confirm)} title={title} type="button">
       {children}
     </button>
   );

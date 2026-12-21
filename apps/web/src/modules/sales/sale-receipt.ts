@@ -42,6 +42,18 @@ export type ReceiptSaleRecord = {
   paidAmount: Money;
   paymentMethod: SalePaymentMethod;
   paymentStatus: SalePaymentStatus;
+  /**
+   * The sale's returns, cancelled ones included; only live ones are printed.
+   * Absent on a record read without them, which then prints none.
+   */
+  returns?:
+    | ReadonlyArray<{
+        creditAmount: Money;
+        refundAmount: Money;
+        returnNumber: string;
+        status: string;
+      }>
+    | undefined;
   saleDate: Date;
   saleNumber: string;
   saleType: SaleType;
@@ -87,6 +99,12 @@ export type SaleReceiptView = {
   lines: SaleReceiptLine[];
   payment: { due: string | null; method: string; paid: string; status: string };
   receiptNumber: string;
+  /**
+   * Live returns, each at what it was worth, and what was handed back for all
+   * of them — so a reprint of a part-returned sale shows why its balance is
+   * what it is. Stored amounts, added up and nothing else.
+   */
+  returns: { lines: Array<{ key: string; label: string; value: string }>; refunded: string | null };
   /** "Online sale" for an online one; a counter sale needs no label. */
   saleTypeLabel: string | null;
   status: { kind: ReceiptStatusKind; notice: string | null; title: string };
@@ -172,6 +190,11 @@ export function buildSaleReceipt(
   const money = (value: Money) => formatSaleMoney(Number(value.toString()), store.currency);
   const ifPositive = (value: Money) => (Number(value.toString()) > 0 ? money(value) : null);
   const phone = maskPhone(sale.customer?.phone);
+  const liveReturns = (sale.returns ?? []).filter((saleReturn) => saleReturn.status === "COMPLETED");
+  const refundedCents = liveReturns.reduce(
+    (sum, saleReturn) => sum + Math.round(Number(saleReturn.refundAmount.toString()) * 100),
+    0
+  );
 
   return {
     customer: sale.customer ? { name: sale.customer.name.trim() || "Customer", phone: phone || null } : null,
@@ -196,6 +219,14 @@ export function buildSaleReceipt(
       status: PAYMENT_STATUS_LABELS[sale.paymentStatus]
     },
     receiptNumber: sale.saleNumber,
+    returns: {
+      lines: liveReturns.map((saleReturn) => ({
+        key: saleReturn.returnNumber,
+        label: `Returned · ${saleReturn.returnNumber}`,
+        value: money(saleReturn.creditAmount)
+      })),
+      refunded: refundedCents > 0 ? formatSaleMoney(refundedCents / 100, store.currency) : null
+    },
     saleTypeLabel: sale.saleType === "ONLINE" ? "Online sale" : null,
     status: RECEIPT_STATUS[sale.status],
     store: {
@@ -229,19 +260,35 @@ export function buildSaleReceipt(
  * day it happened with an hour from another day.
  */
 function issuedAt(sale: ReceiptSaleRecord, timeZone: string): SaleReceiptView["issued"] {
+  const { day, recorded, time } = saleMoment(sale, timeZone);
+
+  return { date: time ? `${day}, ${time}` : day, recorded };
+}
+
+/**
+ * `issuedAt` in parts, for the sales list, which shows the day and the time on
+ * two lines. Exactly one of `time` and `recorded` is set: the time when the sale
+ * was rung up on its own day, otherwise the full date and time it was recorded.
+ */
+export function saleMoment(
+  sale: Pick<ReceiptSaleRecord, "completedAt" | "createdAt" | "saleDate">,
+  timeZone: string
+): { day: string; recorded: string | null; time: string | null } {
   const moment = sale.completedAt ?? sale.createdAt;
   const day = new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(sale.saleDate);
 
   if (calendarDay(sale.saleDate) === calendarDay(moment, timeZone)) {
     return {
-      date: `${day}, ${new Intl.DateTimeFormat("en", { timeStyle: "short", timeZone }).format(moment)}`,
-      recorded: null
+      day,
+      recorded: null,
+      time: new Intl.DateTimeFormat("en", { timeStyle: "short", timeZone }).format(moment)
     };
   }
 
   return {
-    date: day,
-    recorded: new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone }).format(moment)
+    day,
+    recorded: new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone }).format(moment),
+    time: null
   };
 }
 

@@ -59,7 +59,10 @@ export function DailySalesReportPrint({ report }: { report: DailySalesReport }) 
 function DailySalesReportPaper({ report }: { report: DailySalesReport }) {
   const money = (cents: number) => formatReportMoney(cents, report.currency);
   const { cancelled, completed, methods, outstanding, returned } = report.figures;
-  const { pagination } = report;
+  const { pagination, returns } = report;
+  // "this day" or "this period", wherever the paper names what it covers.
+  const span = `this ${report.noun}`;
+  const dated = report.noun === "period";
   const methodTotals = methods.reduce(
     (sum, row) => ({
       count: sum.count + row.count,
@@ -75,7 +78,7 @@ function DailySalesReportPaper({ report }: { report: DailySalesReport }) {
       <div className="d-head">
         <div>
           <h1>{report.storeName}</h1>
-          <div className="d-strong">Daily sales report — {report.dayLabel}</div>
+          <div className="d-strong">Sales report — {report.rangeLabel}</div>
         </div>
         <div className="d-meta">
           <div>Printed {report.generatedAt}</div>
@@ -104,15 +107,20 @@ function DailySalesReportPaper({ report }: { report: DailySalesReport }) {
             value={money(completed.dueCents)}
           />
           <Row
-            label={`Outstanding up to this date (${outstanding.count})`}
+            label={`Outstanding up to ${dated ? "the end of this period" : "this date"} (${outstanding.count})`}
             value={money(outstanding.totalCents)}
           />
-          <Row label="…of which from earlier days" value={money(outstanding.earlierCents)} />
+          <Row
+            label={`…of which from ${dated ? "before this period" : "earlier days"}`}
+            value={money(outstanding.earlierCents)}
+          />
           <Row label={`Returned (${returned.count})`} value={money(returned.totalCents)} />
           <Row
             label={`Voided / cancelled (${cancelled.count})`}
             value={money(cancelled.totalCents)}
           />
+          <Row label={`Returns recorded ${span} (${returns.count})`} value={money(returns.creditCents)} />
+          <Row label="…refunded to customers" value={money(returns.refundCents)} />
         </div>
       </div>
 
@@ -149,12 +157,50 @@ function DailySalesReportPaper({ report }: { report: DailySalesReport }) {
         </tfoot>
       </table>
 
+      {report.breakdown.length ? (
+        <>
+          <h2>{report.breakdownUnit === "month" ? "By month" : "By day"} — completed sales</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>{report.breakdownUnit === "month" ? "Month" : "Date"}</th>
+                <th className="d-num">Sales</th>
+                <th className="d-num">Billed</th>
+                <th className="d-num">Received</th>
+                <th className="d-num">Due</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.breakdown.map((row) => (
+                <tr key={row.key}>
+                  <td>{row.label}</td>
+                  <td className="d-num">{row.count}</td>
+                  <td className="d-num">{money(row.totalCents)}</td>
+                  <td className="d-num">{money(row.paidCents)}</td>
+                  <td className="d-num">{money(row.dueCents)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td>Total</td>
+                <td className="d-num">{completed.count}</td>
+                <td className="d-num">{money(completed.totalCents)}</td>
+                <td className="d-num">{money(completed.paidCents)}</td>
+                <td className="d-num">{money(completed.dueCents)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </>
+      ) : null}
+
       <h2>Transactions</h2>
       {report.transactions.length ? (
         <table>
           <thead>
             <tr>
               <th>Sale</th>
+              {dated ? <th>Date</th> : null}
               <th>Time</th>
               <th>Customer</th>
               <th>Status</th>
@@ -168,6 +214,7 @@ function DailySalesReportPaper({ report }: { report: DailySalesReport }) {
             {report.transactions.map((row) => (
               <tr key={row.id}>
                 <td>{row.number}</td>
+                {dated ? <td>{row.date}</td> : null}
                 <td>{row.time}</td>
                 <td>{row.customer ?? "Walk-in"}</td>
                 <td>{title(row.status)}</td>
@@ -180,7 +227,7 @@ function DailySalesReportPaper({ report }: { report: DailySalesReport }) {
           </tbody>
         </table>
       ) : (
-        <p>No completed, returned or cancelled sales are dated this day.</p>
+        <p>No completed, returned or cancelled sales are dated {span}.</p>
       )}
       {pagination.total > report.transactions.length ? (
         <p className="d-note d-strong">
@@ -191,9 +238,10 @@ function DailySalesReportPaper({ report }: { report: DailySalesReport }) {
 
       <p className="d-note">
         Sales are dated by the sale date chosen on each sale. Received is the amount paid recorded
-        on the day&apos;s completed sales, by the payment method on each sale; a balance paid later
+        on the completed sales of {span}, by the payment method on each sale; a balance paid later
         is counted on the day of the sale. Returned and cancelled sales are kept out of sales and
-        received. Outstanding is at current balances.
+        received. Returns recorded are dated by the day the items came back. Outstanding is at
+        current balances.
       </p>
     </div>
   );

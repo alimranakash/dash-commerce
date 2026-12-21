@@ -4,12 +4,17 @@ import { DeleteConfirmationButton } from "../../../components/dashboard/delete-c
 import { DashboardQueryForm } from "../../../components/dashboard/dashboard-query-form";
 import { DashboardShell } from "../../../components/dashboard/dashboard-shell";
 import { DAILY_REPORT_PATH } from "../sale-daily-report";
-import { receiptHref, SALE_PAYMENT_METHOD_LABELS } from "../sale-receipt";
-import { voidSaleAction } from "../sale.actions";
+import { receiptHref, SALE_PAYMENT_METHOD_LABELS, saleMoment } from "../sale-receipt";
+import { newSaleReturnHref } from "../sale-return";
+import { deleteSaleAction, voidSaleAction } from "../sale.actions";
 import type { SalePaymentMethod, SalePaymentStatus, SaleStatus, SaleType } from "../sale.schema";
 import { SalePaymentStatusBadge, SaleStatusBadge, saleTypeLabel } from "./sale-badges";
 
 type SaleListItem = {
+  /** Live returns on the sale. Any at all lock its edit and void. */
+  _count?: { returns: number };
+  completedAt: Date | null;
+  createdAt: Date;
   customer: { name: string; phone: string } | null;
   dueAmount: { toString(): string };
   id: string;
@@ -24,10 +29,14 @@ type SaleListItem = {
 };
 
 type SaleListProps = {
+  /** Owners and admins may delete a draft or voided sale; everyone may void. */
+  canManage: boolean;
   currency: string;
   dateFrom?: string;
   dateTo?: string;
+  error?: string | null;
   filters: {
+    payment?: string;
     saleType?: string;
     status?: string;
   };
@@ -41,9 +50,11 @@ type SaleListProps = {
   sales: SaleListItem[];
   search?: string;
   storeSlug: string;
+  /** The store's own timezone, which the time a sale was rung up is shown in. */
+  timeZone: string;
 };
 
-export function SaleList({ currency, dateFrom, dateTo, filters, message, metrics, sales, search, storeSlug }: SaleListProps) {
+export function SaleList({ canManage, currency, dateFrom, dateTo, error, filters, message, metrics, sales, search, storeSlug, timeZone }: SaleListProps) {
   return (
     <DashboardShell storeSlug={storeSlug}>
       <section className="mx-auto grid max-w-[1480px] gap-4">
@@ -54,7 +65,7 @@ export function SaleList({ currency, dateFrom, dateTo, filters, message, metrics
           </div>
           <div className="flex flex-wrap gap-2">
             <Link className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#ddd6fe] bg-white px-4 text-xs font-semibold text-[#6d3cf5]" href={DAILY_REPORT_PATH}>
-              <CalendarDays className="h-3.5 w-3.5" /> Daily Report
+              <CalendarDays className="h-3.5 w-3.5" /> Sales Report
             </Link>
             <Link className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#ddd6fe] bg-white px-4 text-xs font-semibold text-[#6d3cf5]" href="/dashboard/sales/returns">
               <RotateCcw className="h-3.5 w-3.5" /> Sales Returns
@@ -66,6 +77,7 @@ export function SaleList({ currency, dateFrom, dateTo, filters, message, metrics
         </div>
 
         {message ? <p className="success-message">{message}</p> : null}
+        {error ? <p className="form-error">{error}</p> : null}
 
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <MetricCard label="Total Sales" value={formatMoney(metrics.total, currency)} />
@@ -75,7 +87,7 @@ export function SaleList({ currency, dateFrom, dateTo, filters, message, metrics
         </div>
 
         <section className="rounded-xl border border-[#ececf5] bg-white p-5 shadow-[0_8px_24px_rgba(62,54,114,0.04)]">
-          <DashboardQueryForm actionPath="/dashboard/sales" className="mb-5 grid gap-3 lg:grid-cols-[minmax(180px,1fr)_150px_150px_150px_150px_auto]">
+          <DashboardQueryForm actionPath="/dashboard/sales" className="mb-5 grid gap-3 lg:grid-cols-[minmax(180px,1fr)_150px_150px_150px_150px_150px_auto]">
             <input className="h-10 rounded-lg border border-[#e5e3f1] bg-white px-3 text-sm outline-none focus:border-[#8b5cf6] focus:ring-2 focus:ring-[#7c3aed]/10" defaultValue={search} name="search" placeholder="Search sales or customers" type="search" />
             <input className="h-10 rounded-lg border border-[#e5e3f1] bg-white px-3 text-sm outline-none" defaultValue={dateFrom} name="dateFrom" title="Date from" type="date" />
             <input className="h-10 rounded-lg border border-[#e5e3f1] bg-white px-3 text-sm outline-none" defaultValue={dateTo} name="dateTo" title="Date to" type="date" />
@@ -90,6 +102,13 @@ export function SaleList({ currency, dateFrom, dateTo, filters, message, metrics
               <option value="">All types</option>
               <option value="online">Online</option>
               <option value="offline">Offline</option>
+            </select>
+            <select className="h-10 rounded-lg border border-[#e5e3f1] bg-white px-3 text-sm outline-none" defaultValue={filters.payment ?? ""} name="payment">
+              <option value="">All payments</option>
+              <option value="due">Due</option>
+              <option value="paid">Paid</option>
+              <option value="partial">Partial</option>
+              <option value="unpaid">Unpaid</option>
             </select>
             <button className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#7c3aed] px-4 text-xs font-semibold text-white" type="submit"><Search className="h-3.5 w-3.5" /> Search</button>
           </DashboardQueryForm>
@@ -112,27 +131,49 @@ export function SaleList({ currency, dateFrom, dateTo, filters, message, metrics
                   </tr>
                 </thead>
                 <tbody>
-                  {sales.map((sale) => (
-                    <tr className="border-b border-[#efeff4] transition hover:bg-[#fcfbff]" key={sale.id}>
-                      <td className="px-4 py-5 font-semibold text-[#34353e]">{sale.saleNumber}</td>
-                      <td className="px-3 py-5">{sale.customer ? <><strong className="block text-[#34353e]">{sale.customer.name}</strong><span className="mt-1 block text-[#85869a]">{sale.customer.phone}</span></> : "Walk-in customer"}</td>
-                      <td className="px-3 py-5">{saleTypeLabel(sale.saleType)}</td>
-                      <td className="px-3 py-5 font-semibold">{formatMoney(sale.total.toString(), currency)}</td>
-                      <td className="px-3 py-5">{formatMoney(sale.paidAmount.toString(), currency)}</td>
-                      <td className="px-3 py-5">{formatMoney(sale.dueAmount.toString(), currency)}</td>
-                      <td className="px-3 py-5"><div className="grid gap-1"><span>{paymentMethodLabel(sale.paymentMethod)}</span><SalePaymentStatusBadge status={sale.paymentStatus} /></div></td>
-                      <td className="px-3 py-5"><SaleStatusBadge status={sale.status} /></td>
-                      <td className="px-3 py-5 text-[#555660]">{formatDate(sale.saleDate)}</td>
-                      <td className="px-4 py-5">
-                        <div className="catalog-row-actions">
-                          <Link aria-label={`View ${sale.saleNumber}`} href={`/dashboard/sales/${sale.id}`} title="View sale"><Eye aria-hidden="true" /></Link>
-                          <Link aria-label={`Receipt for ${sale.saleNumber}`} href={receiptHref(sale.id)} title="Print receipt"><Printer aria-hidden="true" /></Link>
-                          <Link aria-label={`Edit ${sale.saleNumber}`} href={`/dashboard/sales/${sale.id}/edit`} title="Edit sale"><Edit3 aria-hidden="true" /></Link>
-                          <DeleteConfirmationButton action={voidSaleAction.bind(null, sale.id)} ariaLabel={`Void ${sale.saleNumber}`} title="Void sale"><Trash2 aria-hidden="true" /></DeleteConfirmationButton>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                  {sales.map((sale) => {
+                    const returns = sale._count?.returns ?? 0;
+
+                    return (
+                      <tr className="border-b border-[#efeff4] transition hover:bg-[#fcfbff]" key={sale.id}>
+                        <td className="px-4 py-5 font-semibold text-[#34353e]">{sale.saleNumber}</td>
+                        <td className="px-3 py-5">{sale.customer ? <><strong className="block text-[#34353e]">{sale.customer.name}</strong><span className="mt-1 block text-[#85869a]">{sale.customer.phone}</span></> : "Walk-in customer"}</td>
+                        <td className="px-3 py-5">{saleTypeLabel(sale.saleType)}</td>
+                        <td className="px-3 py-5 font-semibold">{formatMoney(sale.total.toString(), currency)}</td>
+                        <td className="px-3 py-5">{formatMoney(sale.paidAmount.toString(), currency)}</td>
+                        <td className="px-3 py-5">{formatMoney(sale.dueAmount.toString(), currency)}</td>
+                        <td className="px-3 py-5"><div className="grid gap-1"><span>{paymentMethodLabel(sale.paymentMethod)}</span><SalePaymentStatusBadge status={sale.paymentStatus} /></div></td>
+                        <td className="px-3 py-5">
+                          <div className="grid justify-items-start gap-1">
+                            <SaleStatusBadge status={sale.status} />
+                            {returns > 0 && sale.status !== "RETURNED" ? (
+                              <Link className="text-[11px] font-semibold text-[#b45309]" href={`/dashboard/sales/${sale.id}`}>
+                                {returns} {returns === 1 ? "return" : "returns"}
+                              </Link>
+                            ) : null}
+                          </div>
+                        </td>
+                        <td className="px-3 py-5 text-[#555660]"><SaleDateCell sale={sale} timeZone={timeZone} /></td>
+                        <td className="px-4 py-5">
+                          <div className="catalog-row-actions">
+                            <Link aria-label={`View ${sale.saleNumber}`} href={`/dashboard/sales/${sale.id}`} title="View sale"><Eye aria-hidden="true" /></Link>
+                            <Link aria-label={`Receipt for ${sale.saleNumber}`} href={receiptHref(sale.id)} title="Print receipt"><Printer aria-hidden="true" /></Link>
+                            {/* Completed means something is still out with the customer: a sale whose every unit came back is Returned. */}
+                            {sale.status === "COMPLETED" ? (
+                              <Link aria-label={`Return items from ${sale.saleNumber}`} href={newSaleReturnHref(sale.id)} title="Return items"><RotateCcw aria-hidden="true" /></Link>
+                            ) : null}
+                            {/* Returns lock a sale's lines and amounts: neither edit nor void is offered. */}
+                            {returns > 0 ? null : (
+                              <>
+                                <Link aria-label={`Edit ${sale.saleNumber}`} href={`/dashboard/sales/${sale.id}/edit`} title="Edit sale"><Edit3 aria-hidden="true" /></Link>
+                                <SaleRemoveButton canManage={canManage} sale={sale} />
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -151,6 +192,74 @@ export function SaleList({ currency, dateFrom, dateTo, filters, message, metrics
   );
 }
 
+/**
+ * A sale's one destructive button, and what it does depends on where the sale
+ * stands. A live sale is voided: its stock and points go back and it stays in
+ * the list as Cancelled. A draft or a voided sale is deleted for good — by an
+ * owner or admin only, so for anyone else there is no button rather than one
+ * that would be refused. A sale with return records is never deleted.
+ */
+export function SaleRemoveButton({
+  canManage,
+  hasReturnRecords = false,
+  sale,
+  variant = "icon"
+}: {
+  canManage: boolean;
+  /** Any return, cancelled ones included; only the sale's own page knows. */
+  hasReturnRecords?: boolean | undefined;
+  sale: { id: string; saleNumber: string; status: SaleStatus };
+  variant?: "button" | "icon" | undefined;
+}) {
+  const button = variant === "button";
+  const buttonClass = "inline-flex h-10 items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 text-xs font-semibold text-rose-700";
+  const icon = <Trash2 aria-hidden="true" {...(button ? { className: "h-3.5 w-3.5" } : {})} />;
+
+  if (sale.status === "DRAFT" || sale.status === "CANCELLED") {
+    if (!canManage || hasReturnRecords) return null;
+
+    return (
+      <DeleteConfirmationButton
+        action={deleteSaleAction.bind(null, sale.id)}
+        ariaLabel={`Delete ${sale.saleNumber}`}
+        {...(button ? { className: buttonClass } : {})}
+        confirm={{
+          confirmLabel: "Delete sale",
+          description: `${sale.saleNumber} will be removed from your sales for good. ${
+            sale.status === "DRAFT"
+              ? "It is a draft, so no stock or payment is affected."
+              : "It was voided, so it no longer counts in your stock or sales."
+          } This cannot be undone.`,
+          pendingLabel: "Deleting...",
+          title: `Delete ${sale.saleNumber}?`
+        }}
+        title="Delete sale"
+      >
+        {icon}
+        {button ? "Delete" : null}
+      </DeleteConfirmationButton>
+    );
+  }
+
+  return (
+    <DeleteConfirmationButton
+      action={voidSaleAction.bind(null, sale.id)}
+      ariaLabel={`Void ${sale.saleNumber}`}
+      {...(button ? { className: buttonClass } : {})}
+      confirm={{
+        confirmLabel: "Void sale",
+        description: `${sale.saleNumber} will be cancelled: its items go back in stock and any points it earned are taken back. It stays in your sales as Cancelled, and can be deleted from there.`,
+        pendingLabel: "Voiding...",
+        title: `Void ${sale.saleNumber}?`
+      }}
+      title="Void sale"
+    >
+      {icon}
+      {button ? "Void" : null}
+    </DeleteConfirmationButton>
+  );
+}
+
 function MetricCard({ label, value }: { label: string; value: string }) {
   return <section className="rounded-xl border border-[#ececf5] bg-white p-5 shadow-[0_8px_24px_rgba(62,54,114,0.04)]"><span className="text-xs font-semibold text-[#777985]">{label}</span><strong className="mt-2 block text-xl text-[#20212a]">{value}</strong></section>;
 }
@@ -159,8 +268,17 @@ export function paymentMethodLabel(value: SalePaymentMethod) {
   return SALE_PAYMENT_METHOD_LABELS[value];
 }
 
-function formatDate(value: Date) {
-  return new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(value);
+/** The sale's day, then the time it was rung up — or, for a sale entered later, when it was recorded. */
+function SaleDateCell({ sale, timeZone }: { sale: SaleListItem; timeZone: string }) {
+  const { day, recorded, time } = saleMoment(sale, timeZone);
+
+  return (
+    <div className="grid gap-1 whitespace-nowrap">
+      <span>{day}</span>
+      {time ? <span className="text-[#85869a]">{time}</span> : null}
+      {recorded ? <span className="text-[#85869a]" title="The sale was entered on a later day">Recorded {recorded}</span> : null}
+    </div>
+  );
 }
 
 function formatMoney(value: string, currency: string) {

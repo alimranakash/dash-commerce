@@ -279,9 +279,21 @@ section("8. Only this store's sales, behind the sale page's own guard");
   check("…and the query keeps both", /where: \{\s*id: saleId,\s*organizationId,\s*storeId\s*\}/.test(byId.slice(0, byId.indexOf("include"))));
   check("the header is this store's own settings", service.includes("getStoreSettingsRecord(store.id)"));
   check("what the screen links to is the id the store's own read returned", page.includes("saleId={found.saleId}"));
+  // Selling, voiding and printing are every member's; deleting a sale from the
+  // record is the one manager-only action, which makes the file "mixed".
+  const saleActions = read("apps/web/src/modules/sales/sale.actions.ts").replace(/\r\n/g, "\n");
+  const actionBody = (name: string) => {
+    const start = saleActions.indexOf(`export async function ${name}(`);
+    return start < 0 ? "" : saleActions.slice(start, saleActions.indexOf("\n}\n", start));
+  };
   check(
-    "sales stay ordinary team-member work in the staff permission table",
-    read("scripts/verify-staff-permissions.mts").includes('"sales/sale.actions.ts": "member"')
+    "sales stay ordinary team-member work; only deleting a sale is a manager's",
+    read("scripts/verify-staff-permissions.mts").includes('"sales/sale.actions.ts": "mixed"') &&
+      ["createSaleFormAction", "updateSaleFormAction", "voidSaleAction", "recordSalePaymentFormAction"].every((name) =>
+        actionBody(name).includes("await requireStore()")
+      ) &&
+      saleActions.split("requireStoreManager(").length === 2 &&
+      actionBody("deleteSaleAction").includes("await requireStoreManager()")
   );
   check("the sale page links to its receipt", read("apps/web/src/app/dashboard/sales/[saleId]/page.tsx").includes("href={receiptHref(sale.id)}"));
   check("so does each row of the sales list", read("apps/web/src/modules/sales/components/sale-list.tsx").includes("href={receiptHref(sale.id)}"));

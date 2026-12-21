@@ -4242,7 +4242,7 @@ check(
   })()
 );
 check(
-  "every write to a sale is one of those three, so no path changes a sale without reconciling",
+  "every write to a sale is one of those three, a payment on it, or a return, so no path changes a sale without reconciling",
   readdirSync(MODULES, { recursive: true })
     .map(String)
     .filter((name) => /\.tsx?$/.test(name))
@@ -4252,7 +4252,31 @@ check(
       )
     )
     .map((name) => name.replace(/\\/g, "/"))
-    .join(",") === "sales/sale.service.ts"
+    .sort()
+    .join(",") === "sales/sale-return.service.ts,sales/sale.service.ts"
+);
+check(
+  "a payment taken on a locked sale, and recording or cancelling a return, reconcile after their sale write",
+  (() => {
+    const payment = functionBody(code(salesSource.service), "recordSalePayment");
+    const returns = code(read(join(MODULES, "sales", "sale-return.service.ts")));
+
+    return (
+      payment.indexOf("prepareSaleLoyalty(") < payment.indexOf("prisma.$transaction(") &&
+      payment.indexOf("tx.sale.update(") > -1 &&
+      payment.indexOf("tx.sale.update(") < payment.indexOf("reconcileSaleLoyalty(tx,") &&
+      ["createSaleReturn", "cancelSaleReturn"].every((name) => {
+        const body = functionBody(returns, name);
+
+        return (
+          body.indexOf("prepareSaleLoyalty(") > -1 &&
+          body.indexOf("prepareSaleLoyalty(") < body.indexOf("prisma.$transaction(") &&
+          body.indexOf("tx.sale.update(") > -1 &&
+          body.indexOf("tx.sale.update(") < body.indexOf("reconcileSaleLoyalty(tx,")
+        );
+      })
+    );
+  })()
 );
 check(
   "the box is read as kept unless the form says it showed it, and the actor comes from the session",

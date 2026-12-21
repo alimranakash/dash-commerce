@@ -9,8 +9,11 @@ import {
 import {
   dailyReportClock,
   dailyReportHref,
-  parseReportDay,
-  parseReportPage
+  parseReportPage,
+  parseReportPeriod,
+  parseReportRange,
+  REPORT_PERIOD_LABELS,
+  reportRangeFor
 } from "../../../../modules/sales/sale-daily-report";
 import { requireStore } from "../../../../modules/stores/queries";
 
@@ -19,34 +22,39 @@ type DailySalesReportPageProps = {
 };
 
 /**
- * One business day of counter sales. Guarded as the sales list is — the store
- * is the session's, and every figure is read within it — and, like the list,
- * open to any team member: it shows nothing the list does not.
+ * Counter sales over one business day, a calendar week, month or year, or any
+ * span of days. Guarded as the sales list is — the store is the session's, and
+ * every figure is read within it — and, like the list, open to any team member:
+ * it shows nothing the list does not.
  */
 export default async function DailySalesReportPage({ searchParams }: DailySalesReportPageProps) {
   const store = await requireStore();
   const params = await searchParams;
   const now = new Date();
   const { timeZone, today } = dailyReportClock(store.timezone, now);
-  const asked = Array.isArray(params.date) ? params.date[0] : params.date;
-  const day = asked ? parseReportDay(asked) : today;
+  const range = parseReportRange(
+    { date: params.date, from: params.from, period: params.period, to: params.to },
+    today
+  );
   const page = parseReportPage(params.page);
   const all = params.all === "1";
+  const period = parseReportPeriod(params.period);
+  const fallback = reportRangeFor(period === "custom" ? "day" : period, today);
 
   return (
     <DashboardShell storeSlug={store.slug}>
       <section className="mx-auto grid max-w-[1480px] gap-4">
-        <DailySalesReportHeader day={day ?? today} timeZone={timeZone} today={today} />
-        {day ? (
-          // Keyed by what was asked for, so a new day or page shows the
-          // skeleton instead of the last day's figures under the new date.
+        <DailySalesReportHeader range={range ?? fallback} timeZone={timeZone} today={today} />
+        {range ? (
+          // Keyed by what was asked for, so a new period or page shows the
+          // skeleton instead of the last period's figures under the new dates.
           <Suspense
             fallback={<DailySalesReportSkeleton />}
-            key={`${day}:${page}:${all ? "all" : ""}`}
+            key={`${range.period}:${range.from}:${range.to}:${page}:${all ? "all" : ""}`}
           >
             <DailySalesReportSection
               clock={{ now, timeZone, today }}
-              request={{ all, day, page }}
+              request={{ all, page, range }}
               store={{
                 currency: store.currency,
                 id: store.id,
@@ -57,8 +65,8 @@ export default async function DailySalesReportPage({ searchParams }: DailySalesR
           </Suspense>
         ) : (
           <DailySalesReportError
-            href={dailyReportHref(today)}
-            linkLabel="Show today"
+            href={dailyReportHref(fallback)}
+            linkLabel={`Show ${REPORT_PERIOD_LABELS[fallback.period].current.toLowerCase()}`}
             message="Pick a date with the calendar above, or open today's report."
             title="That isn't a valid date"
           />

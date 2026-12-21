@@ -1,23 +1,33 @@
 import { SaleList } from "../../../modules/sales/components/sale-list";
-import { saleStatusSchema, saleTypeSchema, type SaleStatus, type SaleType } from "../../../modules/sales/sale.schema";
+import { receiptTimeZone } from "../../../modules/sales/sale-receipt";
+import {
+  salePaymentFilterSchema,
+  saleStatusSchema,
+  saleTypeSchema,
+  type SalePaymentFilter,
+  type SaleStatus,
+  type SaleType
+} from "../../../modules/sales/sale.schema";
 import { getSaleMetricsForStore, getSalesForStore } from "../../../modules/sales/sale.service";
-import { requireStore } from "../../../modules/stores/queries";
+import { getStoreAccess } from "../../../modules/stores/queries";
 
 type SalesPageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
 export default async function SalesPage({ searchParams }: SalesPageProps) {
-  const store = await requireStore();
+  const { canManage, store } = await getStoreAccess();
   const params = await searchParams;
   const search = valueOf(params.search);
   const dateFrom = valueOf(params.dateFrom);
   const dateTo = valueOf(params.dateTo);
   const status = statusFromParam(valueOf(params.status));
   const saleType = saleTypeFromParam(valueOf(params.saleType));
+  const payment = paymentFromParam(valueOf(params.payment));
   const filters = {
     ...(dateFrom ? { dateFrom } : {}),
     ...(dateTo ? { dateTo } : {}),
+    payment,
     saleType,
     search,
     status
@@ -29,10 +39,13 @@ export default async function SalesPage({ searchParams }: SalesPageProps) {
 
   return (
     <SaleList
+      canManage={canManage}
       currency={store.currency}
       dateFrom={dateFrom}
       dateTo={dateTo}
+      error={typeof params.error === "string" ? params.error.slice(0, 300) : null}
       filters={{
+        payment: payment === "ALL" ? "" : payment.toLowerCase(),
         saleType: saleType === "ALL" ? "" : saleType.toLowerCase(),
         status: status === "ALL" ? "" : status.toLowerCase()
       }}
@@ -41,6 +54,7 @@ export default async function SalesPage({ searchParams }: SalesPageProps) {
       sales={sales}
       search={search}
       storeSlug={store.slug}
+      timeZone={receiptTimeZone(store.timezone)}
     />
   );
 }
@@ -54,6 +68,11 @@ function statusFromParam(value: string): SaleStatus | "ALL" {
   return parsed.success ? parsed.data : "ALL";
 }
 
+function paymentFromParam(value: string): SalePaymentFilter | "ALL" {
+  const parsed = salePaymentFilterSchema.safeParse(value.toUpperCase());
+  return parsed.success ? parsed.data : "ALL";
+}
+
 function saleTypeFromParam(value: string): SaleType | "ALL" {
   const parsed = saleTypeSchema.safeParse(value.toUpperCase());
   return parsed.success ? parsed.data : "ALL";
@@ -61,6 +80,7 @@ function saleTypeFromParam(value: string): SaleType | "ALL" {
 
 function getSalesMessage(searchParams: Record<string, string | string[] | undefined>) {
   if (searchParams.created) return "Sale created.";
-  if (searchParams.voided) return "Sale voided.";
+  if (searchParams.voided) return "Sale voided. Its items are back in stock; delete it from the list if you no longer need the record.";
+  if (searchParams.deleted) return "Sale deleted.";
   return null;
 }

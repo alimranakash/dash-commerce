@@ -71,12 +71,16 @@ export function SaleReceipt({ paper, receipt, ref }: SaleReceiptProps) {
         {totals.tax ? <Row label="Tax" value={`+ ${totals.tax}`} /> : null}
         {totals.shipping ? <Row label="Shipping" value={`+ ${totals.shipping}`} /> : null}
         <Row className="r-grand" label="Total" value={totals.total} />
+        {receipt.returns.lines.map((line) => (
+          <Row key={line.key} label={line.label} value={`− ${line.value}`} />
+        ))}
       </div>
 
       <div className="r-rule" />
 
       <div className="r-pay">
         <Row label={`Paid · ${payment.method}`} value={payment.paid} />
+        {receipt.returns.refunded ? <Row label="Refunded" value={`− ${receipt.returns.refunded}`} /> : null}
         {payment.due ? <Row className="r-due" label="Due" value={payment.due} /> : null}
         <Row label="Payment" value={payment.status} />
         <Row label="Items" value={String(receipt.itemCount)} />

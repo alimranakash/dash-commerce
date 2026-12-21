@@ -1,15 +1,22 @@
-import { CalendarClock, Edit3, PackageCheck, Printer, Trash2, UserRound, WalletCards } from "lucide-react";
+import { CalendarClock, Edit3, Lock, PackageCheck, Printer, RotateCcw, UserRound, WalletCards } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ComponentType } from "react";
-import { DeleteConfirmationButton } from "../../../../components/dashboard/delete-confirmation-button";
 import { DashboardShell } from "../../../../components/dashboard/dashboard-shell";
 import { SalePaymentStatusBadge, SaleStatusBadge, saleTypeLabel } from "../../../../modules/sales/components/sale-badges";
-import { paymentMethodLabel } from "../../../../modules/sales/components/sale-list";
+import { paymentMethodLabel, SaleRemoveButton } from "../../../../modules/sales/components/sale-list";
+import { SalePaymentForm } from "../../../../modules/sales/components/sale-payment-form";
+import { SaleReturnsPanel } from "../../../../modules/sales/components/sale-return-parts";
 import { receiptHref } from "../../../../modules/sales/sale-receipt";
-import { voidSaleAction } from "../../../../modules/sales/sale.actions";
+import {
+  hasReturnableUnits,
+  newSaleReturnHref,
+  returnedQuantities,
+  SALE_LOCKED_BY_RETURNS_MESSAGE
+} from "../../../../modules/sales/sale-return";
+import { recordSalePaymentFormAction } from "../../../../modules/sales/sale.actions";
 import { getSaleByIdForStore } from "../../../../modules/sales/sale.service";
-import { requireStore } from "../../../../modules/stores/queries";
+import { getStoreAccess } from "../../../../modules/stores/queries";
 
 type SaleDetailsPageProps = {
   params: Promise<{ saleId: string }>;
@@ -17,12 +24,23 @@ type SaleDetailsPageProps = {
 };
 
 export default async function SaleDetailsPage({ params, searchParams }: SaleDetailsPageProps) {
-  const store = await requireStore();
+  const { canManage, store } = await getStoreAccess();
   const { saleId } = await params;
   const sale = await getSaleByIdForStore(store.organizationId, store.id, saleId);
-  const message = getDetailsMessage(await searchParams);
+  const query = await searchParams;
+  const message = getDetailsMessage(query);
+  const error = typeof query.error === "string" ? query.error.slice(0, 300) : null;
 
   if (!sale) notFound();
+
+  // Live returns lock the sale's lines and amounts: no edit, no void, payments only.
+  const liveReturns = sale.returns
+    .filter((saleReturn) => saleReturn.status === "COMPLETED")
+    .map((saleReturn) => ({ lines: saleReturn.items }));
+  const locked = liveReturns.length > 0;
+  const returnedByLine = returnedQuantities(liveReturns);
+  const canReturn = sale.status === "COMPLETED" && hasReturnableUnits({ items: sale.items, liveReturns });
+  const owed = Number(sale.dueAmount.toString()) > 0;
 
   return (
     <DashboardShell storeSlug={store.slug}>
@@ -38,18 +56,31 @@ export default async function SaleDetailsPage({ params, searchParams }: SaleDeta
             <Link className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#ddd6fe] bg-white px-4 text-xs font-semibold text-[#6d3cf5]" href={receiptHref(sale.id)}>
               <Printer className="h-3.5 w-3.5" /> {sale.status === "COMPLETED" ? "Print receipt" : "View receipt"}
             </Link>
-            <Link className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#ddd6fe] bg-white px-4 text-xs font-semibold text-[#6d3cf5]" href={`/dashboard/sales/${sale.id}/edit`}>
-              <Edit3 className="h-3.5 w-3.5" /> Edit
-            </Link>
-            {sale.status !== "CANCELLED" ? (
-              <DeleteConfirmationButton action={voidSaleAction.bind(null, sale.id)} ariaLabel={`Void ${sale.saleNumber}`} className="inline-flex h-10 items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 text-xs font-semibold text-rose-700" title="Void sale">
-                <Trash2 className="h-3.5 w-3.5" /> Void
-              </DeleteConfirmationButton>
+            {locked ? null : (
+              <Link className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#ddd6fe] bg-white px-4 text-xs font-semibold text-[#6d3cf5]" href={`/dashboard/sales/${sale.id}/edit`}>
+                <Edit3 className="h-3.5 w-3.5" /> Edit
+              </Link>
+            )}
+            {canReturn ? (
+              <Link className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#7c3aed] px-4 text-xs font-semibold text-white shadow-sm transition hover:bg-[#6d28d9]" href={newSaleReturnHref(sale.id)}>
+                <RotateCcw className="h-3.5 w-3.5" /> Return items
+              </Link>
             ) : null}
+            {/* Void a live sale; delete a draft or a voided one. Returns lock it from both. */}
+            {locked ? null : (
+              <SaleRemoveButton canManage={canManage} hasReturnRecords={sale.returns.length > 0} sale={sale} variant="button" />
+            )}
           </div>
         </div>
 
         {message ? <p className="success-message">{message}</p> : null}
+        {error ? <p className="form-error">{error}</p> : null}
+        {locked ? (
+          <p className="m-0 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-800">
+            <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{SALE_LOCKED_BY_RETURNS_MESSAGE}</span>
+          </p>
+        ) : null}
 
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(340px,0.8fr)]">
           <section className="rounded-xl border border-[#ececf5] bg-white p-5 shadow-[0_8px_24px_rgba(62,54,114,0.04)]">
@@ -95,6 +126,7 @@ export default async function SaleDetailsPage({ params, searchParams }: SaleDeta
                   <th className="p-3">Qty</th>
                   <th className="p-3">Unit Price</th>
                   <th className="p-3">Discount</th>
+                  {locked ? <th className="p-3">Returned</th> : null}
                   <th className="rounded-r-lg p-3 text-right">Total</th>
                 </tr>
               </thead>
@@ -106,6 +138,7 @@ export default async function SaleDetailsPage({ params, searchParams }: SaleDeta
                     <td className="p-3">{item.quantity}</td>
                     <td className="p-3">{formatMoney(item.unitPrice.toString(), store.currency)}</td>
                     <td className="p-3">{formatMoney(item.discount.toString(), store.currency)}</td>
+                    {locked ? <td className="p-3">{returnedByLine.get(item.id) ?? 0}</td> : null}
                     <td className="p-3 text-right font-semibold">{formatMoney(item.total.toString(), store.currency)}</td>
                   </tr>
                 ))}
@@ -121,6 +154,17 @@ export default async function SaleDetailsPage({ params, searchParams }: SaleDeta
           <PaymentCard highlight label="Due" value={formatMoney(sale.dueAmount.toString(), store.currency)} />
         </div>
 
+        <SaleReturnsPanel currency={store.currency} returns={sale.returns} />
+
+        {locked && owed ? (
+          <section className="rounded-xl border border-[#ececf5] bg-white p-5 shadow-[0_8px_24px_rgba(62,54,114,0.04)]">
+            <h2 className="m-0 text-base font-semibold">Take a payment</h2>
+            <div className="mt-3">
+              <SalePaymentForm action={recordSalePaymentFormAction.bind(null, sale.id)} due={sale.dueAmount.toString()} dueLabel={formatMoney(sale.dueAmount.toString(), store.currency)} />
+            </div>
+          </section>
+        ) : null}
+
         <div className="grid gap-4 lg:grid-cols-2">
           <section className="rounded-xl border border-[#ececf5] bg-white p-5 shadow-[0_8px_24px_rgba(62,54,114,0.04)]">
             <h2 className="m-0 text-base font-semibold">Notes</h2>
@@ -129,7 +173,7 @@ export default async function SaleDetailsPage({ params, searchParams }: SaleDeta
           <section className="rounded-xl border border-[#ececf5] bg-white p-5 shadow-[0_8px_24px_rgba(62,54,114,0.04)]">
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#f3f0ff] text-[#7c3aed]"><PackageCheck className="h-5 w-5" /></span>
             <h2 className="mb-0 mt-4 text-base font-semibold">Inventory</h2>
-            <p className="mt-2 text-sm leading-6 text-[#777985]">Stock is deducted while the sale is completed, and restored automatically when the sale is voided or moved out of completed status.</p>
+            <p className="mt-2 text-sm leading-6 text-[#777985]">Stock is deducted while the sale is completed, and restored automatically when it is voided or moved out of completed. Items brought back later are returned line by line with Return items, which restocks what can be sold again and records the refund.</p>
           </section>
         </div>
       </section>
@@ -151,6 +195,7 @@ function PaymentCard({ highlight, label, value }: { highlight?: boolean; label: 
 
 function getDetailsMessage(searchParams: Record<string, string | string[] | undefined>) {
   if (searchParams.updated) return "Sale updated.";
+  if (searchParams.paid) return "Payment recorded.";
   return null;
 }
 

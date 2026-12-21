@@ -305,6 +305,11 @@ enum SalePaymentStatus {
   UNPAID
 }
 
+enum SaleReturnStatus {
+  COMPLETED
+  CANCELLED
+}
+
 enum SalePaymentMethod {
   CASH
   CARD
@@ -501,6 +506,7 @@ model Organization {
   expenseCategories ExpenseCategory[]
   expenses          Expense[]
   sales             Sale[]
+  saleReturns       SaleReturn[]
   stockMovements    StockMovement[]
   subscriptions     Subscription[]
   payments          Payment[]
@@ -588,6 +594,7 @@ model Store {
   purchases                  Purchase[]
   expenses                   Expense[]
   sales                      Sale[]
+  saleReturns                SaleReturn[]
   stockMovements             StockMovement[]
   subscription               Subscription?
   payments                   Payment[]
@@ -1052,6 +1059,7 @@ model Product {
   orderItems          OrderItem[]
   purchaseItems       PurchaseItem[]
   saleItems           SaleItem[]
+  saleReturnItems     SaleReturnItem[]
   stockMovements      StockMovement[]
   taxonomyAssignments ProductTaxonomyAssignment[]
   categoryAssignments ProductCategoryAssignment[]
@@ -1681,6 +1689,7 @@ model Sale {
   customer       Customer?         @relation(fields: [customerId], references: [id], onDelete: SetNull)
   items          SaleItem[]
   loyaltyOptIn   SaleLoyaltyOptIn?
+  returns        SaleReturn[]
   createdAt      DateTime          @default(now()) @map("created_at")
   updatedAt      DateTime          @default(now()) @updatedAt @map("updated_at")
 
@@ -1730,10 +1739,99 @@ model SaleItem {
   total       Decimal @db.Decimal(12, 2)
   sale        Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
   product     Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  returnItems SaleReturnItem[]
 
   @@index([saleId])
   @@index([productId])
   @@map("sale_items")
+}
+
+/// A counter sale's goods coming back: some or all units of its lines, the
+/// money that went back for them, and whether each line went back on the shelf.
+///
+/// Recorded in one step, unlike an order's return request — at the counter the
+/// goods are already in the shop's hands. Undone by cancelling, never by
+/// deleting, so a refund that was handed over always leaves a record. Every
+/// amount is worked out on the server from the sale as stored (see
+/// `apps/web/src/modules/sales/sale-return.ts`); only `refundAmount` is the
+/// seller's, and only up to what the return leaves refundable.
+model SaleReturn {
+  id                String           @id @default(cuid())
+  organizationId    String           @map("organization_id")
+  storeId           String           @map("store_id")
+  saleId            String           @map("sale_id")
+  /// The sale's customer when the return was recorded.
+  customerId        String?          @map("customer_id")
+  returnNumber      String           @map("return_number")
+  status            SaleReturnStatus @default(COMPLETED)
+  /// A business day, stored the way `Sale.saleDate` is.
+  returnDate        DateTime         @map("return_date")
+  reason            String           @default("OTHER")
+  note              String?
+  /// The returned lines at their line totals (after line discounts).
+  goodsAmount       Decimal          @default(0) @map("goods_amount") @db.Decimal(12, 2)
+  /// Their share of the sale-level discount, taken back off.
+  discountAmount    Decimal          @default(0) @map("discount_amount") @db.Decimal(12, 2)
+  /// Their share of the sale's tax, given back.
+  taxAmount         Decimal          @default(0) @map("tax_amount") @db.Decimal(12, 2)
+  /// What the goods were worth to the customer: goods - discount + tax.
+  creditAmount      Decimal          @default(0) @map("credit_amount") @db.Decimal(12, 2)
+  /// The part of the credit taken off what the customer still owed on the sale.
+  dueReduction      Decimal          @default(0) @map("due_reduction") @db.Decimal(12, 2)
+  /// Money handed back. Whatever of the credit is neither this nor the due
+  /// reduction was kept by the shop.
+  refundAmount      Decimal          @default(0) @map("refund_amount") @db.Decimal(12, 2)
+  /// CASH | CARD | BKASH | NAGAD | BANK | OTHER, or NONE when nothing went back.
+  refundMethod      String           @default("NONE") @map("refund_method")
+  refundReference   String?          @map("refund_reference")
+  recordedByUserId  String?          @map("recorded_by_user_id")
+  cancelledAt       DateTime?        @map("cancelled_at")
+  cancelledByUserId String?          @map("cancelled_by_user_id")
+  organization      Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  store             Store            @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  sale              Sale             @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  customer          Customer?        @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  items             SaleReturnItem[]
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([storeId, returnNumber])
+  @@index([organizationId])
+  @@index([storeId, returnDate])
+  @@index([saleId])
+  @@index([customerId])
+  @@map("sale_returns")
+}
+
+/// One sale line coming back. Named by `saleItemId`, never by product: two
+/// lines of one product sold at different prices are two different refunds.
+/// The name, SKU and price are snapshots, so a cancelled return still reads
+/// correctly after the sale it belonged to is edited.
+model SaleReturnItem {
+  id          String     @id @default(cuid())
+  returnId    String     @map("return_id")
+  saleItemId  String?    @map("sale_item_id")
+  productId   String?    @map("product_id")
+  /// The option sold, whose stock the units go back to.
+  variantId   String?    @map("variant_id")
+  productName String     @map("product_name")
+  sku         String?
+  quantity    Int
+  /// The line's unit price as sold.
+  unitPrice   Decimal    @map("unit_price") @db.Decimal(12, 2)
+  /// These units' share of the line total.
+  total       Decimal    @db.Decimal(12, 2)
+  /// Whether the units went back into stock. Off for damaged goods.
+  restock     Boolean    @default(true)
+  saleReturn  SaleReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  saleItem    SaleItem?  @relation(fields: [saleItemId], references: [id], onDelete: SetNull)
+  product     Product?   @relation(fields: [productId], references: [id], onDelete: SetNull)
+  createdAt   DateTime   @default(now()) @map("created_at")
+
+  @@index([returnId])
+  @@index([saleItemId])
+  @@index([productId])
+  @@map("sale_return_items")
 }
 
 model StockMovement {
@@ -2008,6 +2106,7 @@ model Customer {
   store          Store              @relation(fields: [storeId], references: [id], onDelete: Cascade)
   orders         Order[]
   sales          Sale[]
+  saleReturns    SaleReturn[]
   addresses      Address[]
   abandonedCarts AbandonedCart[]
   returns        OrderReturn[]

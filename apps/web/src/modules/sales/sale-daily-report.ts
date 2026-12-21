@@ -3,8 +3,10 @@ import { formatSaleMoney } from "./sale-scan";
 import type { SalePaymentMethod, SaleStatus } from "./sale.schema";
 
 /*
- * The Daily Sales Report: one business day of counter sales, worked out from
- * what each sale already stores and nothing else. No figure here is a new
+ * The Sales Report: counter sales over one business day, or over a calendar
+ * week, month or year, or any span of days, worked out from what each sale
+ * already stores and nothing else. A period is a run of whole business days,
+ * so everything said below of "the day" holds for every day in it. No figure here is a new
  * record, and the arithmetic is pure so `npm run verify:daily-sales-report`
  * can drive every one of them without a database.
  *
@@ -50,11 +52,12 @@ export const DAILY_REPORT_PAYMENT_METHODS = [
 ] as const satisfies readonly SalePaymentMethod[];
 
 export const DAILY_REPORT_PAGE_SIZE = 50;
-/** The most rows "Print all" renders: a day's counter, never a whole history. */
+/** The most rows "Print all" renders; the totals always cover every sale of the period. */
 export const DAILY_REPORT_PRINT_LIMIT = 1000;
 
 const DAY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
-const HALF_DAY_MS = 12 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const HALF_DAY_MS = DAY_MS / 2;
 
 /* -------------------------------------------------------------------------- */
 /* The business day                                                           */
@@ -110,40 +113,185 @@ export function dailyReportClock(storeTimeZone: string | null | undefined, now: 
 export function shiftReportDay(day: string, days: number) {
   const [year, month, date] = dayParts(day);
 
-  return new Date(Date.UTC(year, month - 1, date + days)).toISOString().slice(0, 10);
+  return isoDay(year, month, date + days);
+}
+
+/* -------------------------------------------------------------------------- */
+/* The period                                                                 */
+/* -------------------------------------------------------------------------- */
+
+/** One day; the calendar week, month or year around a day; or any span of days. */
+export const REPORT_PERIODS = ["day", "week", "month", "year", "custom"] as const;
+export type ReportPeriod = (typeof REPORT_PERIODS)[number];
+
+/** Whole business days, `from` to `to` inclusive, as `YYYY-MM-DD`; `from` is never after `to`. */
+export type ReportRange = { from: string; period: ReportPeriod; to: string };
+
+/** The day a week starts on, as `getUTCDay` counts: Saturday, the first day on a Bangladeshi calendar. */
+export const REPORT_WEEK_START = 6;
+
+/** A missing or unknown period is one day — the report every link before periods existed opens. */
+export function parseReportPeriod(value: unknown): ReportPeriod {
+  const raw = Array.isArray(value) ? value[0] : value;
+
+  return REPORT_PERIODS.find((period) => period === raw) ?? "day";
+}
+
+/** The calendar day, week, month or year that `anchor` falls in. */
+export function reportRangeFor(period: Exclude<ReportPeriod, "custom">, anchor: string): ReportRange {
+  const [year, month, date] = dayParts(anchor);
+
+  switch (period) {
+    case "week": {
+      const weekday = new Date(Date.UTC(year, month - 1, date)).getUTCDay();
+      const from = shiftReportDay(anchor, -((weekday - REPORT_WEEK_START + 7) % 7));
+
+      return { from, period, to: shiftReportDay(from, 6) };
+    }
+    case "month":
+      return { from: isoDay(year, month, 1), period, to: isoDay(year, month + 1, 0) };
+    case "year":
+      return { from: isoDay(year, 1, 1), period, to: isoDay(year, 12, 31) };
+    default:
+      return { from: anchor, period: "day", to: anchor };
+  }
+}
+
+/** Any two days, in either order. */
+export function customReportRange(first: string, second: string): ReportRange {
+  return first <= second
+    ? { from: first, period: "custom", to: second }
+    : { from: second, period: "custom", to: first };
 }
 
 /**
- * Which stored `saleDate` values are this business day.
+ * The period the address asks for, or null when a date in it is not a real
+ * one — never a guess. A preset reads `date` (today when absent); `custom`
+ * reads `from` and `to`.
+ */
+export function parseReportRange(
+  params: { date?: unknown; from?: unknown; period?: unknown; to?: unknown },
+  today: string
+): ReportRange | null {
+  const period = parseReportPeriod(params.period);
+
+  if (period === "custom") {
+    const from = parseReportDay(params.from);
+    const to = parseReportDay(params.to);
+
+    return from && to ? customReportRange(from, to) : null;
+  }
+
+  const anchor = params.date === undefined ? today : parseReportDay(params.date);
+
+  return anchor ? reportRangeFor(period, anchor) : null;
+}
+
+/** The period before (`-1`) or after (`1`): the same calendar unit, or a custom span of the same length. */
+export function shiftReportRange(range: ReportRange, step: 1 | -1): ReportRange {
+  const [year, month] = dayParts(range.from);
+
+  switch (range.period) {
+    case "day":
+      return reportRangeFor("day", shiftReportDay(range.from, step));
+    case "week":
+      return reportRangeFor("week", shiftReportDay(range.from, 7 * step));
+    case "month":
+      return reportRangeFor("month", isoDay(year, month + step, 1));
+    case "year":
+      return reportRangeFor("year", isoDay(year + step, 1, 1));
+    default: {
+      const days = reportRangeDays(range) * step;
+
+      return customReportRange(shiftReportDay(range.from, days), shiftReportDay(range.to, days));
+    }
+  }
+}
+
+/** The tabs' names, in order, and what the period that holds today is called. */
+export const REPORT_PERIOD_LABELS: Record<ReportPeriod, { current: string; tab: string }> = {
+  custom: { current: "Today", tab: "Custom" },
+  day: { current: "Today", tab: "Day" },
+  week: { current: "This week", tab: "Week" },
+  month: { current: "This month", tab: "Month" },
+  year: { current: "This year", tab: "Year" }
+};
+
+/** How many business days the period covers. */
+export function reportRangeDays(range: { from: string; to: string }) {
+  return Math.round((dayStamp(range.to) - dayStamp(range.from)) / DAY_MS) + 1;
+}
+
+/** The day to keep when switching period: the period's last day, or today if that is still ahead. */
+export function reportRangeAnchor(range: ReportRange, today: string) {
+  return range.to > today && range.from <= today ? today : range.to;
+}
+
+/** The period in words: a day in full, a month and year, a year, or the span between two days. */
+export function reportRangeLabel(range: ReportRange) {
+  if (range.from === range.to) {
+    return reportDayLabel(range.from);
+  }
+
+  if (range.period === "month") {
+    return new Intl.DateTimeFormat("en", { month: "long", timeZone: "UTC", year: "numeric" }).format(
+      new Date(dayStamp(range.from))
+    );
+  }
+
+  if (range.period === "year") {
+    return range.from.slice(0, 4);
+  }
+
+  return new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" }).formatRange(
+    new Date(dayStamp(range.from)),
+    new Date(dayStamp(range.to))
+  );
+}
+
+/**
+ * Which stored `saleDate` values are this business day — or, given a last day,
+ * these days.
  *
  * `parseSaleDate` stores the day staff chose as midnight in the server's own
  * timezone — UTC where it is deployed, whatever a developer's machine is set to.
  * A 24-hour window centred on that day's UTC midnight contains its midnight
  * for any server offset from UTC−11 to UTC+12 and no other day's, so the report
- * finds the same sales wherever it runs and never asks the browser.
+ * finds the same sales wherever it runs and never asks the browser. Consecutive
+ * days' windows meet exactly, so a period's window is its first day's start to
+ * its last day's end.
  */
-export function saleDateWindow(day: string) {
-  const [year, month, date] = dayParts(day);
-  const midnight = Date.UTC(year, month - 1, date);
+export function saleDateWindow(from: string, to: string = from) {
+  return {
+    gte: new Date(dayStamp(from) - HALF_DAY_MS),
+    lt: new Date(dayStamp(to) + HALF_DAY_MS)
+  };
+}
 
-  return { gte: new Date(midnight - HALF_DAY_MS), lt: new Date(midnight + HALF_DAY_MS) };
+/** The business day a stored `saleDate` belongs to: the day whose window holds it. */
+export function saleDayOf(saleDate: Date) {
+  return new Date(Math.round(saleDate.getTime() / DAY_MS) * DAY_MS).toISOString().slice(0, 10);
 }
 
 /**
- * Every filter the report runs, built from the session's store and the day and
- * from nothing the browser sent — so each one carries this organization and
- * this store, and a customer's name can only arrive on a sale of this store.
+ * Every filter the report runs, built from the session's store and the period
+ * and from nothing the browser sent — so each one carries this organization
+ * and this store, and a customer's name can only arrive on a sale of this store.
  */
-export function dailyReportWhere(scope: DailyReportScope, day: string) {
-  const window = saleDateWindow(day);
-  const onDay = { organizationId: scope.organizationId, saleDate: window, storeId: scope.storeId };
-  const completed = { ...onDay, status: "COMPLETED" as const };
+export function dailyReportWhere(scope: DailyReportScope, range: { from: string; to: string }) {
+  const window = saleDateWindow(range.from, range.to);
+  const inPeriod = {
+    organizationId: scope.organizationId,
+    saleDate: window,
+    storeId: scope.storeId
+  };
+  const completed = { ...inPeriod, status: "COMPLETED" as const };
 
   return {
     completed,
     completedWithDue: { ...completed, dueAmount: { gt: 0 } },
-    onDay,
-    // Every completed sale dated up to the end of this day that still owes.
+    inPeriod,
+    // Every completed sale dated up to the end of this period that still owes.
     outstanding: {
       dueAmount: { gt: 0 },
       organizationId: scope.organizationId,
@@ -151,7 +299,7 @@ export function dailyReportWhere(scope: DailyReportScope, day: string) {
       status: "COMPLETED" as const,
       storeId: scope.storeId
     },
-    transactions: { ...onDay, status: { in: [...REPORTED_SALE_STATUSES] } }
+    transactions: { ...inPeriod, status: { in: [...REPORTED_SALE_STATUSES] } }
   };
 }
 
@@ -179,8 +327,17 @@ export type DailyMethodGroup = {
   sums: { dueAmount: ReportMoney; paidAmount: ReportMoney; total: ReportMoney };
 };
 
-/** What the database adds up, per day — the repository's answer, before any arithmetic. */
+export type DailyDateGroup = {
+  count: number;
+  /** A stored `saleDate`: one business day, at the midnight of the server that saved it. */
+  saleDate: Date;
+  sums: { dueAmount: ReportMoney; paidAmount: ReportMoney; total: ReportMoney };
+};
+
+/** What the database adds up over the period — the repository's answer, before any arithmetic. */
 export type DailySalesFacts = {
+  /** Completed sales of the period, by the stored sale date — the breakdown's rows. */
+  byDate: DailyDateGroup[];
   /** Completed sales of the day, by the method recorded on each. */
   byMethod: DailyMethodGroup[];
   /** Every sale of the day, drafts included, by status. */
@@ -332,6 +489,97 @@ function statusFigures(row: DailyStatusGroup | undefined): DailyStatusFigures {
 }
 
 /* -------------------------------------------------------------------------- */
+/* The breakdown                                                              */
+/* -------------------------------------------------------------------------- */
+
+/** Up to this many days a period is broken down day by day; past it, month by month. */
+export const REPORT_DAILY_BREAKDOWN_MAX_DAYS = 62;
+
+export type ReportBreakdownRow = {
+  count: number;
+  dueCents: number;
+  /** That day's or that month's own report. */
+  href: string;
+  /** `YYYY-MM-DD` for a day, `YYYY-MM` for a month. */
+  key: string;
+  label: string;
+  paidCents: number;
+  totalCents: number;
+};
+
+/** A single day needs no breakdown; a week or a month is read by day, a year by month. */
+export function reportBreakdownUnit(range: ReportRange): "day" | "month" | null {
+  if (range.from === range.to) {
+    return null;
+  }
+
+  return reportRangeDays(range) <= REPORT_DAILY_BREAKDOWN_MAX_DAYS ? "day" : "month";
+}
+
+/**
+ * The period's completed sales a day (or a month) at a time — every one of
+ * them, the empty ones at zero, so a gap reads as a gap. They are the same
+ * sales the period's totals add up, grouped finer, so the rows add up to those
+ * totals.
+ */
+export function buildReportBreakdown(
+  range: ReportRange,
+  groups: DailyDateGroup[]
+): ReportBreakdownRow[] {
+  const unit = reportBreakdownUnit(range);
+
+  if (!unit) {
+    return [];
+  }
+
+  const keyOf = (day: string) => (unit === "day" ? day : day.slice(0, 7));
+  const rows = new Map<string, ReportBreakdownRow>();
+  const label = new Intl.DateTimeFormat(
+    "en",
+    unit === "day"
+      ? { day: "numeric", month: "short", timeZone: "UTC", weekday: "short", year: "numeric" }
+      : { month: "long", timeZone: "UTC", year: "numeric" }
+  );
+
+  for (let day = range.from; day <= range.to; day = nextBreakdownDay(day, unit)) {
+    const key = keyOf(day);
+
+    rows.set(key, {
+      count: 0,
+      dueCents: 0,
+      href: dailyReportHref(reportRangeFor(unit, day)),
+      key,
+      label: label.format(new Date(dayStamp(day))),
+      paidCents: 0,
+      totalCents: 0
+    });
+  }
+
+  for (const group of groups) {
+    const row = rows.get(keyOf(saleDayOf(group.saleDate)));
+
+    if (row) {
+      row.count += group.count;
+      row.dueCents += moneyCents(group.sums.dueAmount);
+      row.paidCents += moneyCents(group.sums.paidAmount);
+      row.totalCents += moneyCents(group.sums.total);
+    }
+  }
+
+  return [...rows.values()];
+}
+
+function nextBreakdownDay(day: string, unit: "day" | "month") {
+  if (unit === "day") {
+    return shiftReportDay(day, 1);
+  }
+
+  const [year, month] = dayParts(day);
+
+  return isoDay(year, month + 1, 1);
+}
+
+/* -------------------------------------------------------------------------- */
 /* The transaction table                                                      */
 /* -------------------------------------------------------------------------- */
 
@@ -394,6 +642,18 @@ export function reportPagination(
   };
 }
 
+/**
+ * The transaction table's order. One day: oldest first, as it always was.
+ * Several: by day, then oldest first. Sorting on the stored sale date keeps
+ * each day's sales together, because no two days' windows overlap; within a
+ * day the time decides.
+ */
+export function dailyTransactionOrder(range: { from: string; to: string }) {
+  const oldestFirst = [{ createdAt: "asc" as const }, { id: "asc" as const }];
+
+  return range.from === range.to ? oldestFirst : [{ saleDate: "asc" as const }, ...oldestFirst];
+}
+
 export type DailyTransactionRecord = {
   completedAt: Date | null;
   createdAt: Date;
@@ -402,6 +662,7 @@ export type DailyTransactionRecord = {
   id: string;
   paidAmount: ReportMoney;
   paymentMethod: SalePaymentMethod;
+  saleDate: Date;
   saleNumber: string;
   status: SaleStatus;
   total: ReportMoney;
@@ -410,6 +671,8 @@ export type DailyTransactionRecord = {
 export type DailyTransactionRow = {
   /** The customer's name, or null for a walk-in. Never their phone or address. */
   customer: string | null;
+  /** The sale's own business day, which a report over several days needs beside the time. */
+  date: string;
   dueCents: number;
   id: string;
   method: string;
@@ -442,11 +705,15 @@ export function transactionTime(
 
 export function dailyTransactionRow(
   record: DailyTransactionRecord,
-  day: string,
   timeZone: string
 ): DailyTransactionRow {
+  const day = saleDayOf(record.saleDate);
+
   return {
     customer: record.customer?.name ?? null,
+    date: new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" }).format(
+      new Date(dayStamp(day))
+    ),
     dueCents: moneyCents(record.dueAmount),
     id: record.id,
     method: SALE_PAYMENT_METHOD_LABELS[record.paymentMethod],
@@ -462,15 +729,55 @@ export function dailyTransactionRow(
 /* The report                                                                 */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * Returns recorded in the period, dated by the day the items came back — not
+ * by the day they were sold, which is where their sale stays counted. Live
+ * returns only: a cancelled one gave everything back.
+ */
+export type DailyReturnFacts = {
+  count: number;
+  sums: { creditAmount: ReportMoney; dueReduction: ReportMoney; refundAmount: ReportMoney };
+};
+
+export type DailyReturnFigures = {
+  count: number;
+  creditCents: number;
+  dueReductionCents: number;
+  refundCents: number;
+};
+
+export function summarizeDailyReturns(facts: DailyReturnFacts | null | undefined): DailyReturnFigures {
+  return {
+    count: facts?.count ?? 0,
+    creditCents: moneyCents(facts?.sums.creditAmount),
+    dueReductionCents: moneyCents(facts?.sums.dueReduction),
+    refundCents: moneyCents(facts?.sums.refundAmount)
+  };
+}
+
+/** The Sales Returns list, narrowed to the period — where the report's return count leads. */
+export function saleReturnsListHref(range: { from: string; to: string }) {
+  return `/dashboard/sales/returns?${new URLSearchParams({ dateFrom: range.from, dateTo: range.to, status: "completed" }).toString()}`;
+}
+
 export type DailySalesReport = {
+  breakdown: ReportBreakdownRow[];
+  breakdownUnit: "day" | "month" | null;
   currency: string;
-  day: string;
-  dayLabel: string;
+  /** How many business days the period covers. */
+  days: number;
   figures: DailySalesFigures;
   generatedAt: string;
+  /** The whole period is after today. */
   isFuture: boolean;
-  isToday: boolean;
+  /** The period includes today, so its figures still grow. */
+  isOpen: boolean;
+  /** How the page names what it covers: "day" for one day, "period" for more. */
+  noun: "day" | "period";
   pagination: DailyReportPagination;
+  range: ReportRange;
+  rangeLabel: string;
+  returns: DailyReturnFigures;
   storeName: string;
   timeZone: string;
   today: string;
@@ -479,34 +786,42 @@ export type DailySalesReport = {
 
 export function buildDailySalesReport(input: {
   currency: string;
-  day: string;
+  dateGroups: DailyDateGroup[];
   figures: DailySalesFigures;
   now: Date;
   pagination: DailyReportPagination;
+  range: ReportRange;
   records: DailyTransactionRecord[];
+  /** Returns recorded in the period; none when left out. */
+  returns?: DailyReturnFacts | null | undefined;
   storeName: string;
   timeZone: string;
   today: string;
 }): DailySalesReport {
+  const { range, today } = input;
+
   return {
+    breakdown: buildReportBreakdown(range, input.dateGroups),
+    breakdownUnit: reportBreakdownUnit(range),
     currency: input.currency,
-    day: input.day,
-    dayLabel: reportDayLabel(input.day),
+    days: reportRangeDays(range),
     figures: input.figures,
     generatedAt: new Intl.DateTimeFormat("en", {
       dateStyle: "medium",
       timeStyle: "short",
       timeZone: input.timeZone
     }).format(input.now),
-    isFuture: input.day > input.today,
-    isToday: input.day === input.today,
+    isFuture: range.from > today,
+    isOpen: range.from <= today && today <= range.to,
+    noun: range.from === range.to ? "day" : "period",
     pagination: input.pagination,
+    range,
+    rangeLabel: reportRangeLabel(range),
+    returns: summarizeDailyReturns(input.returns),
     storeName: input.storeName,
     timeZone: input.timeZone,
-    today: input.today,
-    transactions: input.records.map((record) =>
-      dailyTransactionRow(record, input.day, input.timeZone)
-    )
+    today,
+    transactions: input.records.map((record) => dailyTransactionRow(record, input.timeZone))
   };
 }
 
@@ -519,8 +834,25 @@ export function reportDayLabel(day: string) {
   );
 }
 
-export function dailyReportHref(day: string, options: { all?: boolean; page?: number } = {}) {
-  const params = new URLSearchParams({ date: day });
+/**
+ * The report's address. One day is `?date=` alone, as before periods existed;
+ * a calendar period adds `period` and names its first day; a custom span names
+ * both ends. `parseReportRange` reads each of them back to the same period.
+ */
+export function dailyReportHref(range: ReportRange, options: { all?: boolean; page?: number } = {}) {
+  const params = new URLSearchParams();
+
+  if (range.period === "custom") {
+    params.set("period", "custom");
+    params.set("from", range.from);
+    params.set("to", range.to);
+  } else {
+    if (range.period !== "day") {
+      params.set("period", range.period);
+    }
+
+    params.set("date", range.from);
+  }
 
   if (options.all) {
     params.set("all", "1");
@@ -531,9 +863,9 @@ export function dailyReportHref(day: string, options: { all?: boolean; page?: nu
   return `${DAILY_REPORT_PATH}?${params.toString()}`;
 }
 
-/** The sales list, narrowed to one day and one status — where a count on the report leads. */
-export function salesListHref(day: string, status: SaleStatus) {
-  return `/dashboard/sales?${new URLSearchParams({ dateFrom: day, dateTo: day, status: status.toLowerCase() }).toString()}`;
+/** The sales list, narrowed to the period and one status — where a count on the report leads. */
+export function salesListHref(range: { from: string; to: string }, status: SaleStatus) {
+  return `/dashboard/sales?${new URLSearchParams({ dateFrom: range.from, dateTo: range.to, status: status.toLowerCase() }).toString()}`;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -609,4 +941,16 @@ function dayParts(day: string): [number, number, number] {
   const [year = "1970", month = "1", date = "1"] = day.split("-");
 
   return [Number(year), Number(month), Number(date)];
+}
+
+/** UTC midnight of a `YYYY-MM-DD` day. */
+function dayStamp(day: string) {
+  const [year, month, date] = dayParts(day);
+
+  return Date.UTC(year, month - 1, date);
+}
+
+/** A day from its parts, with month and date allowed to overflow (`month + 1, 0` is a month's last day). */
+function isoDay(year: number, month: number, date: number) {
+  return new Date(Date.UTC(year, month - 1, date)).toISOString().slice(0, 10);
 }
