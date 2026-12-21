@@ -488,7 +488,8 @@ section("Wiring");
   for (const path of ["apps/web/src/app/dashboard/sales/new/page.tsx", "apps/web/src/app/dashboard/sales/[saleId]/edit/page.tsx"]) {
     check(
       `${path} gives the sale form its products and their options`,
-      read(path).includes("toSaleProductOptions(products, variantsByProduct)")
+      // A third argument (the picker's brands and tags) may follow.
+      /toSaleProductOptions\(products, variantsByProduct[,)]/.test(read(path))
     );
   }
 

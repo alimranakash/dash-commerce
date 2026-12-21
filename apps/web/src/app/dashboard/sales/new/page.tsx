@@ -2,6 +2,7 @@ import Link from "next/link";
 import { DashboardShell } from "../../../../components/dashboard/dashboard-shell";
 import { getCustomerRecordsForStore } from "../../../../modules/customers/customer.repository";
 import { getLoyaltyCapability } from "../../../../modules/loyalty/loyalty.service";
+import { getProductTaxonomyNamesByProduct } from "../../../../modules/products/product-taxonomy.service";
 import { getStoreVariantOptions } from "../../../../modules/products/product-variants.service";
 import { getProductsForStore } from "../../../../modules/products/product.service";
 import { SaleForm } from "../../../../modules/sales/components/sale-form";
@@ -12,9 +13,10 @@ import { requireStore } from "../../../../modules/stores/queries";
 
 export default async function NewSalePage() {
   const store = await requireStore();
-  const [products, variantsByProduct, customers, loyalty] = await Promise.all([
+  const [products, variantsByProduct, taxonomyByProduct, customers, loyalty] = await Promise.all([
     getProductsForStore(store.id),
     getStoreVariantOptions(store.id),
+    getProductTaxonomyNamesByProduct(store.id),
     getCustomerRecordsForStore(store.id),
     getLoyaltyCapability(store.id)
   ]);
@@ -41,7 +43,7 @@ export default async function NewSalePage() {
           currency={store.currency}
           customers={customers.map((customer) => toSaleCustomerOption(store.id, customer))}
           loyaltyLive={loyalty.live}
-          products={toSaleProductOptions(products, variantsByProduct)}
+          products={toSaleProductOptions(products, variantsByProduct, taxonomyByProduct)}
         />
       </section>
     </DashboardShell>

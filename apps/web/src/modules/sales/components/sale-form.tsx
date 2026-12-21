@@ -21,6 +21,7 @@ import {
 } from "../sale-scan";
 import type { SalePaymentMethod, SaleStatus, SaleType } from "../sale.schema";
 import { SaleCustomerPicker } from "./sale-customer-picker";
+import { SaleProductPicker } from "./sale-product-picker";
 import { SaleScanBox, type SaleScanOrigin } from "./sale-scan-box";
 
 export type SaleFormValue = {
@@ -119,6 +120,8 @@ export function SaleForm({ action, cancelHref, currency, customers, loyaltyLive,
   // The lines as they were when a burst of keys aimed elsewhere began.
   const burstLines = useRef<SaleLine[] | null>(null);
   const [flash, setFlash] = useState<{ lineId: string } | null>(null);
+  // Which line's product list Add product last asked to open, and a fresh number each time.
+  const [pickerRequest, setPickerRequest] = useState<{ lineId: string; nonce: number } | null>(null);
 
   useLayoutEffect(() => {
     linesRef.current = items;
@@ -162,13 +165,28 @@ export function SaleForm({ action, cancelHref, currency, customers, loyaltyLive,
     return result.feedback;
   }
 
-  function selectProduct(id: string, productId: string) {
+  /** A search that named one option exactly (its SKU or barcode) picks that option too. */
+  function selectProduct(id: string, productId: string, variantId: string | null = null) {
     const product = productMap.get(productId);
+    const variant = variantId ? product?.variants?.find((entry) => entry.id === variantId) : undefined;
     updateItem(id, {
       productId,
-      unitPrice: product?.price ?? "0.00",
-      variantId: ""
+      unitPrice: variant?.price ?? product?.price ?? "0.00",
+      variantId: variant?.id ?? ""
     });
+  }
+
+  /** Opens the product list on a line still waiting for one, or on a new line. */
+  function addProduct() {
+    const waiting = linesRef.current.find((item) => !item.productId);
+    const line = waiting ?? emptyItem();
+
+    if (!waiting) {
+      linesRef.current = [...linesRef.current, line];
+      setItems(linesRef.current);
+    }
+
+    setPickerRequest((current) => ({ lineId: line.id, nonce: (current?.nonce ?? 0) + 1 }));
   }
 
   /** A new kind of discount starts empty: 50 taka read as 50% is not a conversion anyone asked for. */
@@ -204,7 +222,7 @@ export function SaleForm({ action, cancelHref, currency, customers, loyaltyLive,
                   : "Scan a barcode, or pick a product below."}
               </p>
             </div>
-            <button className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#ddd6fe] px-3 text-xs font-semibold text-[#6d3cf5]" onClick={() => setItems((current) => [...current, emptyItem()])} type="button">
+            <button className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#ddd6fe] px-3 text-xs font-semibold text-[#6d3cf5]" onClick={addProduct} type="button">
               <Plus className="h-3.5 w-3.5" /> Add product
             </button>
           </header>
@@ -238,15 +256,13 @@ export function SaleForm({ action, cancelHref, currency, customers, loyaltyLive,
                     <tr className={`border-b border-[#efeff5] ${flash?.lineId === item.id ? "bg-[#f3efff]" : ""}`} key={item.id}>
                       <td className="p-3 align-top">
                         <div className="grid gap-2">
-                          <select aria-label="Product" name="productId" onChange={(event) => selectProduct(item.id, event.target.value)} required value={item.productId}>
-                            <option value="">Select product</option>
-                            {products.map((entry) => (
-                              <option key={entry.id} value={entry.id}>
-                                {entry.title}
-                                {entry.archived ? " (in trash)" : ""}
-                              </option>
-                            ))}
-                          </select>
+                          <SaleProductPicker
+                            currency={currency}
+                            onSelect={(productId, variantId) => selectProduct(item.id, productId, variantId)}
+                            openRequest={pickerRequest?.lineId === item.id ? pickerRequest.nonce : 0}
+                            products={products}
+                            value={item.productId}
+                          />
                           {/* One per row, blank when there is nothing to choose, so the posted lists line up. */}
                           {variants.length ? (
                             <select

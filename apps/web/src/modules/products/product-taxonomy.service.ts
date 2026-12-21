@@ -77,6 +77,48 @@ export async function getProductIdsByTaxonomySlug(
   return rows.map((row) => row.productId);
 }
 
+export type ProductTaxonomyNames = { brand: string | null; tags: string[] };
+
+/**
+ * Every product's brand and tag names in one read, for the sale form's product
+ * picker to show and search. A product with several brands shows the first by
+ * name; one with none is absent from the map.
+ */
+export async function getProductTaxonomyNamesByProduct(storeId: string) {
+  await ensureProductTaxonomySchema();
+
+  const rows = await prisma.$queryRawUnsafe<
+    Array<{ name: string; productId: string; type: ProductTaxonomyType }>
+  >(
+    `
+    SELECT assignment."productId", taxonomy."type", taxonomy."name"
+    FROM ${tableName("ProductTaxonomyAssignment")} assignment
+    INNER JOIN ${tableName("ProductTaxonomy")} taxonomy
+      ON taxonomy."id" = assignment."taxonomyId" AND taxonomy."type" = assignment."type"
+    WHERE assignment."storeId" = $1
+      AND taxonomy."storeId" = $1
+      AND taxonomy."type" IN ('TAG', 'BRAND')
+    ORDER BY taxonomy."name" ASC
+  `,
+    storeId
+  );
+  const names = new Map<string, ProductTaxonomyNames>();
+
+  for (const row of rows) {
+    const entry = names.get(row.productId) ?? { brand: null, tags: [] };
+
+    if (row.type === "BRAND") {
+      entry.brand ??= row.name;
+    } else if (!entry.tags.includes(row.name)) {
+      entry.tags.push(row.name);
+    }
+
+    names.set(row.productId, entry);
+  }
+
+  return names;
+}
+
 export async function createProductTaxonomyItem(storeId: string, type: ProductTaxonomyType, name: string) {
   await ensureProductTaxonomySchema();
 

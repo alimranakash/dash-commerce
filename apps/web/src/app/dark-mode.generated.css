@@ -12,7 +12,7 @@
 
 /* ---- Tailwind utilities ----------------------------------------------
    489 overrides derived from 502 colour utilities
-   found across 1095 source files. */
+   found across 1097 source files. */
 
 [data-theme="dark"] .divide-\[\#ececf5\] > :where(:not(:last-child)),
 [data-theme="dark"] .border-\[\#e6e6ee\],
@@ -1458,7 +1458,7 @@
 }
 
 /* ---- globals.css ------------------------------------------------------
-   1545 declarations across 1038 rules. These come
+   1551 declarations across 1042 rules. These come
    last so that, exactly as in light mode, a component stylesheet beats a
    utility class at the same specificity. */
 
@@ -1857,6 +1857,24 @@
   background: #23242a;
   border: 1px solid #363444;
   color: #e8e7f3;
+}
+
+[data-theme="dark"] .dash-dashboard .sale-pos .sale-product-picker.is-invalid .sale-product-picker-trigger {
+  border-color: #bf3f5b;
+  box-shadow: 0 0 0 3px #21080d1f;
+}
+
+[data-theme="dark"] .dash-dashboard .sale-pos .sale-product-picker-badge {
+  background: #e11d481a;
+  color: #ed91a8;
+}
+
+[data-theme="dark"] .dash-dashboard .sale-pos .sale-product-picker-popover {
+  box-shadow: 0 20px 55px #0b082129;
+}
+
+[data-theme="dark"] .dash-dashboard .sale-pos .sale-product-picker-stock[data-out="true"] {
+  color: #ed91a5;
 }
 
 [data-theme="dark"] .dash-dashboard .product-editor-input-affix {

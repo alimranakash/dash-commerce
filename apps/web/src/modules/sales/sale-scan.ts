@@ -36,10 +36,19 @@ export type SaleProductOption = {
   archived?: boolean;
   /** What a label's barcode scans to — see modules/barcodes/. */
   barcode?: string | null;
+  /**
+   * `brand`, `category`, `imageUrl` and `tags` are only for finding the product
+   * by eye or by search in the sale form's picker (see `sale-product-search.ts`);
+   * nothing prices, stocks or rings up a line from them.
+   */
+  brand?: string | null | undefined;
+  category?: string | null | undefined;
   id: string;
+  imageUrl?: string | null | undefined;
   price: string;
   sku?: string | null;
   stockQuantity: number;
+  tags?: readonly string[] | undefined;
   title: string;
   /** Its active options; a product with any is sold as one of them, at its price and from its stock. */
   variants?: SaleVariantOption[];

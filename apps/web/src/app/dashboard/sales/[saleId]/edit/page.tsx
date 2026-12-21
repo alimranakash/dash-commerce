@@ -7,6 +7,7 @@ import {
   getLoyaltyCapability,
   isSaleOptedIn
 } from "../../../../../modules/loyalty/loyalty.service";
+import { getProductTaxonomyNamesByProduct } from "../../../../../modules/products/product-taxonomy.service";
 import { getStoreVariantOptions } from "../../../../../modules/products/product-variants.service";
 import { getProductsForStore } from "../../../../../modules/products/product.service";
 import { SaleForm } from "../../../../../modules/sales/components/sale-form";
@@ -27,13 +28,15 @@ type EditSalePageProps = {
 export default async function EditSalePage({ params }: EditSalePageProps) {
   const store = await requireStore();
   const { saleId } = await params;
-  const [sale, products, variantsByProduct, customers, loyalty] = await Promise.all([
-    getSaleByIdForStore(store.organizationId, store.id, saleId),
-    getProductsForStore(store.id),
-    getStoreVariantOptions(store.id),
-    getCustomerRecordsForStore(store.id),
-    getLoyaltyCapability(store.id)
-  ]);
+  const [sale, products, variantsByProduct, taxonomyByProduct, customers, loyalty] =
+    await Promise.all([
+      getSaleByIdForStore(store.organizationId, store.id, saleId),
+      getProductsForStore(store.id),
+      getStoreVariantOptions(store.id),
+      getProductTaxonomyNamesByProduct(store.id),
+      getCustomerRecordsForStore(store.id),
+      getLoyaltyCapability(store.id)
+    ]);
 
   if (!sale) notFound();
 
@@ -92,7 +95,7 @@ export default async function EditSalePage({ params }: EditSalePageProps) {
           currency={store.currency}
           customers={customers.map((customer) => toSaleCustomerOption(store.id, customer))}
           loyaltyLive={loyalty.live}
-          products={toSaleProductOptions(products, variantsByProduct)}
+          products={toSaleProductOptions(products, variantsByProduct, taxonomyByProduct)}
           sale={{
             customerId: sale.customerId,
             discount: sale.discount.toString(),
