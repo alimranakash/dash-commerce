@@ -1,5 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { normalizeHostname, resolveStoreFromHost } from "./lib/host-routing";
+import {
+  isStorefrontRewriteHop,
+  normalizeHostname,
+  resolveStoreFromHost
+} from "./lib/host-routing";
 import { resolveCustomDomainRoute } from "./modules/domains/domain-routing";
 
 const PUBLIC_FILE = /\.(.*)$/;
@@ -25,6 +29,12 @@ export async function proxy(request: NextRequest) {
 
   if (canonicalRedirect) {
     return canonicalRedirect;
+  }
+
+  // The rewrite below comes back through here as a second request. Served as it
+  // stands, or it is redirected to the address it was rewritten from and loops.
+  if (isStorefrontRewriteHop(request.headers.get("host"), pathname)) {
+    return NextResponse.next();
   }
 
   const hostRoute = resolveStoreFromHost(getRequestHost(request));
@@ -179,8 +189,10 @@ function redirectOnSameHost(request: NextRequest, pathname: string) {
 
 /**
  * Both storefront surfaces render the same `app/storefront/[slug]/**` tree; `/s/`
- * is its rewrite target. Rewrites are internal, so this does not re-enter the
- * proxy and cannot loop.
+ * is its rewrite target. Behind Caddy this rewrite is *not* internal: Next
+ * serves it with a second request to `localhost:3000`, which re-enters this
+ * proxy. `isStorefrontRewriteHop` lets that request through, and it is the
+ * only thing that stops it from looping.
  */
 function rewriteToStorefront(request: NextRequest, slug: string, pathname: string) {
   const url = request.nextUrl.clone();

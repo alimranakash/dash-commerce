@@ -145,6 +145,33 @@ export function resolveStoreFromHost(hostname: string): HostRoute {
   };
 }
 
+/**
+ * True for the second pass of the proxy's own storefront rewrite.
+ *
+ * `rewriteToStorefront` targets `http://localhost:3000/s/<slug>…`. Behind Caddy,
+ * Next compares that against its own origin (`https://127.0.0.1:3000`), finds a
+ * different one, and serves the rewrite by proxying a real request back into
+ * this server. That request runs the proxy again, with `Host: localhost:3000`
+ * and an `x-forwarded-host` still naming the shopper's storefront. Read through
+ * `x-forwarded-host`, as the proxy reads hosts since the server-action fix, it
+ * looks like a shopper asking for `/s/<slug>` on their store, which
+ * `redirectAwaySlugPrefix` answers with a 308 to the bare path. The browser
+ * follows it to the same URL, and every storefront loops.
+ *
+ * The raw `Host` is what tells the two apart: a shopper coming through Caddy
+ * carries their store's hostname there, and only a request addressed to this
+ * server by a loopback name carries `localhost`. Serving such a `/s/` path as
+ * it stands is what the proxy did before it preferred `x-forwarded-host`. It is
+ * also how the path form on `localhost:3000` has always been served.
+ */
+export function isStorefrontRewriteHop(hostHeader: string | null, pathname: string) {
+  if (!hostHeader || (pathname !== "/s" && !pathname.startsWith("/s/"))) {
+    return false;
+  }
+
+  return LOCAL_HOSTS.has(normalizeHostname(hostHeader));
+}
+
 export function normalizeHostname(hostname: string) {
   return hostname.split(":")[0]?.toLowerCase() ?? "";
 }
