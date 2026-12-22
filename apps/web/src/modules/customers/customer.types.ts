@@ -5,12 +5,19 @@ export type CustomerRow = {
   currency: string;
   email: string | null;
   id: string;
-  lastOrderAt: Date | null;
+  /** The latest order or completed sale. */
+  lastPurchaseAt: Date | null;
   /** The customer's loyalty membership in this store, or null when they never joined. */
   loyalty: { points: number; suspended: boolean } | null;
   name: string;
+  /** Storefront orders, cancelled ones excluded. */
   orderCount: number;
   phone: string;
+  /** Orders and completed sales together: what Recurring and One-time are decided by. */
+  purchaseCount: number;
+  /** Completed sales recorded on the Sales page. */
+  saleCount: number;
+  /** Orders and sales, less what returns credited. */
   totalSpent: number;
 };
 

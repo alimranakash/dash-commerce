@@ -18,6 +18,8 @@ type SaleListItem = {
   customer: { name: string; phone: string } | null;
   dueAmount: { toString(): string };
   id: string;
+  /** The sale's lines, by name: what the Products column shows. */
+  items: Array<{ productName: string; quantity: number; variantId: string | null }>;
   paidAmount: { toString(): string };
   paymentMethod: SalePaymentMethod;
   paymentStatus: SalePaymentStatus;
@@ -121,11 +123,12 @@ export function SaleList({ canManage, currency, dateFrom, dateTo, error, filters
 
           {sales.length ? (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1080px] border-collapse text-left text-xs">
+              <table className="w-full min-w-[1240px] border-collapse text-left text-xs">
                 <thead className="bg-[#f7f7f9] text-[#34353e]">
                   <tr>
                     <th className="rounded-l-md px-4 py-3 font-medium">Sale No</th>
                     <th className="px-3 py-3 font-medium">Customer</th>
+                    <th className="px-3 py-3 font-medium">Products</th>
                     <th className="px-3 py-3 font-medium">Type</th>
                     <th className="px-3 py-3 font-medium">Total</th>
                     <th className="px-3 py-3 font-medium">Paid</th>
@@ -144,6 +147,7 @@ export function SaleList({ canManage, currency, dateFrom, dateTo, error, filters
                       <tr className="border-b border-[#efeff4] transition hover:bg-[#fcfbff]" key={sale.id}>
                         <td className="px-4 py-5 font-semibold text-[#34353e]">{sale.saleNumber}</td>
                         <td className="px-3 py-5">{sale.customer ? <><strong className="block text-[#34353e]">{sale.customer.name}</strong><span className="mt-1 block text-[#85869a]">{sale.customer.phone}</span></> : "Walk-in customer"}</td>
+                        <td className="px-3 py-5"><SaleProductsCell items={sale.items} /></td>
                         <td className="px-3 py-5">{saleTypeLabel(sale.saleType)}</td>
                         <td className="px-3 py-5 font-semibold">{formatMoney(sale.total.toString(), currency)}</td>
                         <td className="px-3 py-5">{formatMoney(sale.paidAmount.toString(), currency)}</td>
@@ -282,6 +286,59 @@ function MetricCard({ label, value }: { label: string; value: string }) {
 
 export function paymentMethodLabel(value: SalePaymentMethod) {
   return SALE_PAYMENT_METHOD_LABELS[value];
+}
+
+/** How many of a sale's lines the Products column names before it says "+N more". */
+const SALE_LIST_PRODUCTS_SHOWN = 2;
+
+/**
+ * What the customer bought, at a glance: the first two lines, each cut to one
+ * short line with its quantity, then how many more there are. Hovering the
+ * cell lists every line in full.
+ */
+function SaleProductsCell({ items }: { items: SaleListItem["items"] }) {
+  if (!items.length) {
+    return <span className="text-[#85869a]">No items</span>;
+  }
+
+  const shown = items.slice(0, SALE_LIST_PRODUCTS_SHOWN);
+  const more = items.length - shown.length;
+
+  return (
+    <div className="grid max-w-[200px] gap-1" title={items.map((item) => `${item.productName} × ${item.quantity}`).join("\n")}>
+      {shown.map((item, index) => {
+        const name = shortSaleItemName(item.productName, item.variantId !== null);
+
+        return (
+          <span className="flex min-w-0 items-baseline gap-1" key={`${item.productName}-${index}`}>
+            <span className="truncate text-[#34353e]">{name.title}</span>
+            {name.option ? <span className="max-w-[45%] shrink-0 truncate text-[#85869a]">· {name.option}</span> : null}
+            {item.quantity > 1 ? <span className="shrink-0 text-[#85869a]">×{item.quantity}</span> : null}
+          </span>
+        );
+      })}
+      {more > 0 ? <span className="text-[11px] font-medium text-[#6d3cf5]">+{more} more</span> : null}
+    </div>
+  );
+}
+
+/**
+ * A line's name, short. A line sold as an option is stored as "Title - Option"
+ * (see `SaleItem.productName`), and the option is what tells two lines of one
+ * product apart, so it is split off and kept whole rather than truncated away.
+ * A long marketplace-style title is cut at its first " | " or ", " — "Magic
+ * Flying Fairy Doll | Hand Sensor…" reads as "Magic Flying Fairy Doll" — and
+ * anything still too long is ellipsised by the cell.
+ */
+export function shortSaleItemName(productName: string, hasOption: boolean) {
+  const name = productName.trim();
+  const optionAt = hasOption ? name.lastIndexOf(" - ") : -1;
+  const base = optionAt > 0 ? name.slice(0, optionAt).trim() : name;
+  const option = optionAt > 0 ? name.slice(optionAt + 3).trim() : "";
+  const cut = base.search(/\s\|\s|,\s/);
+  const title = cut > 0 ? base.slice(0, cut).trim() : base;
+
+  return { option, title: title || name };
 }
 
 /** The sale's day, then the time it was rung up — or, for a sale entered later, when it was recorded. */

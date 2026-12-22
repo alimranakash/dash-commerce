@@ -13,8 +13,11 @@ import {
   getDashboardMetrics,
   getLowStockProducts,
   getRecentOrders,
+  getRevenueTrend,
   getTopProducts
 } from "../../modules/analytics/analytics.service";
+import type { RevenueSplit } from "../../modules/analytics/dashboard-revenue";
+import { formatReportMoney } from "../../modules/sales/sale-daily-report";
 import { LogoutButton } from "../../modules/auth/logout-button";
 import { getPlatformRootDomain } from "../../lib/host-routing";
 import { OnboardingForm } from "../../modules/onboarding/onboarding-form";
@@ -60,9 +63,10 @@ async function DashboardOverview({
   store: { currency: string; id: string; slug: string };
 }) {
   const { currency, id: storeId } = store;
-  const [metrics, recentOrders, topProducts, lowStockProducts, abandonedCarts] = await Promise.all([
+  const [metrics, recentOrders, revenueTrend, topProducts, lowStockProducts, abandonedCarts] = await Promise.all([
     getDashboardMetrics(storeId),
     getRecentOrders(storeId),
+    getRevenueTrend(storeId),
     getTopProducts(storeId),
     getLowStockProducts(storeId),
     listAbandonedCarts(store, { limit: 5 })
@@ -72,8 +76,8 @@ async function DashboardOverview({
       <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(290px,0.95fr)]">
         <DashboardCard action={<span className="rounded-md border border-[#ececf5] px-3 py-1.5 text-[10px] text-[#555662]">Live overview</span>} title="Stats">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-            <MetricCard index={0} label="Today Revenue" value={formatMoney(metrics.todayRevenue, currency)} />
-            <MetricCard index={1} label="Month Revenue" value={formatMoney(metrics.thisMonthRevenue, currency)} />
+            <MetricCard helper={<RevenueSources currency={currency} split={metrics.revenue.today} />} index={0} label="Today Revenue" value={formatReportMoney(metrics.revenue.today.totalCents, currency)} />
+            <MetricCard helper={<RevenueSources currency={currency} split={metrics.revenue.thisMonth} />} index={1} label="Month Revenue" value={formatReportMoney(metrics.revenue.thisMonth.totalCents, currency)} />
             <MetricCard index={2} label="Total Orders" value={formatNumber(metrics.totalOrders)} />
             <MetricCard index={3} label="Pending Orders" value={formatNumber(metrics.pendingOrders)} />
             <MetricCard index={4} label="Total Products" value={formatNumber(metrics.totalProducts)} />
@@ -84,7 +88,7 @@ async function DashboardOverview({
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.15fr)]">
-        <RecentSales orders={recentOrders} />
+        <RecentSales currency={currency} trend={revenueTrend} />
         <AbandonedCarts carts={abandonedCarts} />
       </div>
 
@@ -97,11 +101,14 @@ async function DashboardOverview({
   );
 }
 
-function formatMoney(value: string, currency: string) {
-  return new Intl.NumberFormat("en", {
-    currency,
-    style: "currency"
-  }).format(Number(value));
+/** Where a revenue figure came from: storefront orders, and sales recorded on the Sales page. */
+function RevenueSources({ currency, split }: { currency: string; split: RevenueSplit }) {
+  return (
+    <>
+      <span className="block">Orders {formatReportMoney(split.onlineCents, currency)}</span>
+      <span className="block">Sales {formatReportMoney(split.salesCents, currency)}</span>
+    </>
+  );
 }
 
 function formatNumber(value: number) {

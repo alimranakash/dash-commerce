@@ -1,7 +1,8 @@
+import type { ReactNode } from "react";
 import { BadgeDollarSign, Boxes, Clock3, Package, ShoppingBag, WalletCards } from "lucide-react";
 
 type MetricCardProps = {
-  helper?: string;
+  helper?: ReactNode;
   index?: number;
   label: string;
   value: string;
@@ -27,7 +28,7 @@ export function MetricCard({ helper, index = 0, label, value }: MetricCardProps)
         <span>{label}</span>
       </div>
       <strong className="mt-3 block text-lg font-bold text-[#15161d]">{value}</strong>
-      {helper ? <small className="mt-1 block text-[10px] text-[#858691]">{helper}</small> : null}
+      {helper ? <small className="mt-1.5 block text-[10px] leading-4 text-[#50515d]">{helper}</small> : null}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { prisma } from "@dash/db";
 import { COUNTER_ADDRESS_COUNTRY, COUNTER_ADDRESS_DISTRICT } from "./customer-address";
+import { customerPurchasesSelect } from "./customer-purchases";
 
 export type CustomerPageQuery = {
   /** The id of the last customer on the previous page. */
@@ -49,15 +50,8 @@ export async function getCustomerPageForStore(query: CustomerPageQuery) {
       id: true,
       name: true,
       phone: true,
-      orders: {
-        where: { status: { not: "CANCELLED" } },
-        orderBy: { createdAt: "desc" },
-        select: {
-          createdAt: true,
-          currency: true,
-          totalAmount: true
-        }
-      }
+      // Orders and completed sales, as `customer-purchases.ts` defines them.
+      ...customerPurchasesSelect(query.storeId)
     }
   });
 }
@@ -182,15 +176,8 @@ export async function getCustomerRecordsForStore(storeId: string) {
       },
       name: true,
       phone: true,
-      orders: {
-        where: { status: { not: "CANCELLED" } },
-        orderBy: { createdAt: "desc" },
-        select: {
-          createdAt: true,
-          currency: true,
-          totalAmount: true
-        }
-      }
+      // Orders and completed sales, as `customer-purchases.ts` defines them.
+      ...customerPurchasesSelect(storeId)
     }
   });
 }

@@ -85,7 +85,19 @@ export async function getSalesForStore(organizationId: string, storeId: string, 
           }
         }
       },
-      customer: true
+      customer: true,
+      // What was bought, for the list's Products column: names, quantities, and
+      // whether the name ends in an option ("Title - Black / L").
+      items: {
+        orderBy: {
+          productName: "asc"
+        },
+        select: {
+          productName: true,
+          quantity: true,
+          variantId: true
+        }
+      }
     },
     // saleDate is a day, not a moment: within one day, the latest sale first.
     orderBy: [{ saleDate: "desc" }, { createdAt: "desc" }]

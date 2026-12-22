@@ -103,7 +103,7 @@ export type StoreCopilotToolArgs = {
 /** What the model is told each tool answers. Rendered into the system prompt. */
 export const STORE_COPILOT_TOOL_DESCRIPTIONS: Record<StoreCopilotTool, string> = {
   list_customers:
-    "Customers with order counts and lifetime spend, newest first. Contact details are masked. Args: limit (1-20), search.",
+    "Customers with their storefront order count, counter sale count and lifetime spend across both, newest first. Contact details are masked. Args: limit (1-20), search.",
   list_inventory:
     'Stock levels with a computed state, lowest stock first. Args: filter ("all" | "low" | "out"), limit (1-20).',
   list_orders:

@@ -41,6 +41,8 @@
     "verify:sale-receipt": "tsx scripts/verify-sale-receipt.mts",
     "verify:sale-discount": "tsx scripts/verify-sale-discount.mts",
     "verify:daily-sales-report": "tsx scripts/verify-daily-sales-report.mts",
+    "verify:dashboard-revenue": "tsx scripts/verify-dashboard-revenue.mts",
+    "verify:customer-purchases": "tsx scripts/verify-customer-purchases.mts",
     "verify:sale-returns": "tsx scripts/verify-sale-returns.mts",
     "verify:variant-picker": "tsx scripts/verify-variant-picker.mts",
     "verify:sale-product-picker": "tsx scripts/verify-sale-product-picker.mts",

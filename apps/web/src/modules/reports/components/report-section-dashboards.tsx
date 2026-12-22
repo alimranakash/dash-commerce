@@ -114,7 +114,7 @@ export function CustomersReportDashboard({ data }: { data: CustomersReportData }
   ]} />
     <ReportCard title="Customer Growth Chart"><SingleSeriesChart color="#2789e8" data={data.growth} label="New Customers" /></ReportCard>
     <div className="grid gap-4 xl:grid-cols-2"><ReportCard title="New vs Returning Customers"><ReportBarList items={[{ label: "New", value: data.metrics.newCustomers }, { label: "Returning", value: data.metrics.returning }]} /></ReportCard><ReportCard title="Customer Purchase Frequency"><ReportBarList items={data.frequency} /></ReportCard></div>
-    <ReportCard title="Top Customers Table"><ReportTable emptyMessage="No customer purchases are available yet." headers={["Customer", "Orders", "Purchased"]} rows={data.topCustomers.map((customer) => [customer.name, formatNumber(customer.orders), formatMoney(customer.purchased, data.currency)])} /></ReportCard>
+    <ReportCard title="Top Customers Table"><ReportTable emptyMessage="No customer purchases are available yet." headers={["Customer", "Orders", "Sales", "Purchased"]} rows={data.topCustomers.map((customer) => [customer.name, formatNumber(customer.orders), formatNumber(customer.sales), formatMoney(customer.purchased, data.currency)])} /></ReportCard>
   </div>;
 }
 

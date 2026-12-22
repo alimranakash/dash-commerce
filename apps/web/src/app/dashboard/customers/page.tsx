@@ -18,8 +18,8 @@ export default async function CustomersPage({ searchParams }: CustomersPageProps
   const rows = summary.rows.filter((customer) => matchesCustomerFilter(customer, activeFilter) && matchesCustomerSearch(customer, search));
   const counts: Record<CustomerFilterKey, number> = {
     all: summary.rows.length,
-    recurring: summary.rows.filter((customer) => customer.orderCount > 1).length,
-    "one-time": summary.rows.filter((customer) => customer.orderCount === 1).length
+    recurring: summary.rows.filter((customer) => customer.purchaseCount > 1).length,
+    "one-time": summary.rows.filter((customer) => customer.purchaseCount === 1).length
   };
 
   return (
@@ -38,8 +38,8 @@ export default async function CustomersPage({ searchParams }: CustomersPageProps
 }
 
 function matchesCustomerFilter(customer: CustomerRow, filter: CustomerFilterKey) {
-  if (filter === "recurring") return customer.orderCount > 1;
-  if (filter === "one-time") return customer.orderCount === 1;
+  if (filter === "recurring") return customer.purchaseCount > 1;
+  if (filter === "one-time") return customer.purchaseCount === 1;
   return true;
 }
 

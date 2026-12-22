@@ -1,4 +1,5 @@
 import { prisma } from "@dash/db";
+import { customerPurchasesSelect } from "../customers/customer-purchases";
 import { ensureProductVariantSchema } from "../products/product-variants.service";
 
 export async function getReportOverviewRecords(storeId: string, periodStart: Date) {
@@ -124,13 +125,8 @@ export async function getCustomersReportRecords(storeId: string) {
       createdAt: true,
       id: true,
       name: true,
-      orders: {
-        where: { status: { not: "CANCELLED" } },
-        select: {
-          currency: true,
-          totalAmount: true
-        }
-      }
+      // Orders and completed sales, read exactly as the Customers page reads them.
+      ...customerPurchasesSelect(storeId)
     }
   });
 }

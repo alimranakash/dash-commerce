@@ -1,6 +1,10 @@
+import type { DashboardTrendDay, RevenueSplit } from "./dashboard-revenue";
+
 export type DashboardMetrics = {
   lowStockProducts: number;
   pendingOrders: number;
+  /** Orders and completed sales together — what `thisMonthRevenue` and `todayRevenue` add up. */
+  revenue: { thisMonth: RevenueSplit; today: RevenueSplit };
   thisMonthRevenue: string;
   todayRevenue: string;
   totalOrders: number;
@@ -15,6 +19,11 @@ export type DashboardRecentOrder = {
   orderNumber: string;
   status: string;
   totalAmount: string;
+};
+
+export type DashboardRevenueTrend = {
+  days: DashboardTrendDay[];
+  timeZone: string;
 };
 
 export type DashboardTopProduct = {

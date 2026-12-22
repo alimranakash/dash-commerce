@@ -7,6 +7,7 @@ import {
   listCustomerPhonesForStore
 } from "./customer.repository";
 import { formatCustomerAddress } from "./customer-address";
+import { summarizeCustomerPurchases } from "./customer-purchases";
 import { customerPhoneForStorage, customerPhoneMatchKey } from "./customer-phone";
 import { counterCustomerSchema, type CounterCustomerInput } from "./customer.schema";
 import type { CustomerSummary } from "./customer.types";
@@ -84,7 +85,10 @@ export async function findCustomersByPhone(storeId: string, phone: string) {
   return ids.length > 0 ? findCustomerPickRecords(storeId, ids) : [];
 }
 
-export async function getCustomersForStore(storeId: string, fallbackCurrency: string): Promise<CustomerSummary> {
+export async function getCustomersForStore(
+  storeId: string,
+  fallbackCurrency: string
+): Promise<CustomerSummary> {
   const [customers, addresses] = await Promise.all([
     getCustomerRecordsForStore(storeId),
     getLatestCustomerAddresses(storeId)
@@ -93,32 +97,38 @@ export async function getCustomersForStore(storeId: string, fallbackCurrency: st
   newCustomerStart.setDate(newCustomerStart.getDate() - 30);
   newCustomerStart.setHours(0, 0, 0, 0);
 
-  const rows = customers.map((customer) => ({
-    address: formatCustomerAddress(addresses.get(customer.id)),
-    createdAt: customer.createdAt,
-    currency: customer.orders[0]?.currency ?? fallbackCurrency,
-    email: customer.email,
-    id: customer.id,
-    lastOrderAt: customer.orders[0]?.createdAt ?? null,
-    loyalty:
-      customer.loyaltyMember && customer.loyaltyMember.storeId === storeId
-        ? {
-            points: customer.loyaltyMember.pointsBalance,
-            suspended: customer.loyaltyMember.suspendedAt !== null
-          }
-        : null,
-    name: customer.name,
-    orderCount: customer.orders.length,
-    phone: customer.phone,
-    totalSpent: customer.orders.reduce((total, order) => total + Number(order.totalAmount), 0)
-  }));
+  const rows = customers.map((customer) => {
+    const purchases = summarizeCustomerPurchases(customer);
+
+    return {
+      address: formatCustomerAddress(addresses.get(customer.id)),
+      createdAt: customer.createdAt,
+      currency: customer.orders[0]?.currency ?? fallbackCurrency,
+      email: customer.email,
+      id: customer.id,
+      lastPurchaseAt: purchases.lastPurchaseAt,
+      loyalty:
+        customer.loyaltyMember && customer.loyaltyMember.storeId === storeId
+          ? {
+              points: customer.loyaltyMember.pointsBalance,
+              suspended: customer.loyaltyMember.suspendedAt !== null
+            }
+          : null,
+      name: customer.name,
+      orderCount: purchases.orderCount,
+      phone: customer.phone,
+      purchaseCount: purchases.purchaseCount,
+      saleCount: purchases.saleCount,
+      totalSpent: purchases.spentCents / 100
+    };
+  });
   const totalSpent = rows.reduce((total, customer) => total + customer.totalSpent, 0);
 
   return {
     metrics: {
       averageValue: rows.length ? totalSpent / rows.length : 0,
       newCustomers: rows.filter((customer) => customer.createdAt >= newCustomerStart).length,
-      returning: rows.filter((customer) => customer.orderCount > 1).length,
+      returning: rows.filter((customer) => customer.purchaseCount > 1).length,
       total: rows.length
     },
     rows

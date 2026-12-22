@@ -102,12 +102,18 @@ export type ProductsReportData = {
   topProducts: ReportTopProduct[];
 };
 
+/** A top customer in the Customers report, which counts sales from the Sales page as well as orders. */
+export type CustomersReportTopCustomer = ReportTopCustomer & {
+  /** Completed sales. `orders` stays storefront orders; `purchased` is both, less returns. */
+  sales: number;
+};
+
 export type CustomersReportData = {
   currency: string;
   frequency: Array<{ label: string; value: number }>;
   growth: ReportSeriesPoint[];
   metrics: { averageValue: number; newCustomers: number; returning: number; total: number };
-  topCustomers: ReportTopCustomer[];
+  topCustomers: CustomersReportTopCustomer[];
 };
 
 export type IncompleteOrdersReportData = {

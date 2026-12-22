@@ -76,10 +76,10 @@ export async function composeStoreCopilotBriefing(
 
     return {
       answer: paragraphs([
-        ranked.length ? "Your customers by lifetime spend:" : "No customers have ordered yet.",
+        ranked.length ? "Your customers by lifetime spend:" : "No customers have bought anything yet.",
         ...ranked.map(
           (customer) =>
-            `${customer.name} — ${money(customer.totalSpent, customer.currency || currency)} across ${customer.orderCount} ${plural(customer.orderCount, "order", "orders")}`
+            `${customer.name} — ${money(customer.totalSpent, customer.currency || currency)} across ${purchaseWords(customer)}`
         )
       ]),
       followUps: ["Who ordered most recently?", "How much did we sell this month?"],
@@ -153,6 +153,16 @@ function paragraphs(lines: string[]) {
 
 function plural(count: number, one: string, many: string) {
   return count === 1 ? one : many;
+}
+
+/** "3 orders", "2 sales", "1 order and 2 sales": a customer buys online and at the counter. */
+function purchaseWords(customer: { orderCount: number; saleCount: number }) {
+  const parts = [
+    customer.orderCount ? `${customer.orderCount} ${plural(customer.orderCount, "order", "orders")}` : "",
+    customer.saleCount ? `${customer.saleCount} ${plural(customer.saleCount, "sale", "sales")}` : ""
+  ].filter(Boolean);
+
+  return parts.length ? parts.join(" and ") : "no purchases yet";
 }
 
 /**

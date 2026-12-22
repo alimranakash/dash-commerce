@@ -1,17 +1,36 @@
 import { prisma } from "@dash/db";
+import {
+  counterRevenueWhere,
+  counterSoldWhere,
+  onlineRevenueWhere,
+  type DashboardClock,
+  type DashboardScope
+} from "./dashboard-revenue";
 
-const revenueOrderWhere = {
-  status: {
-    not: "CANCELLED" as const
-  }
-};
+/** What the dashboard needs to know about its store: whose it is, and which clock it keeps. */
+export async function getDashboardStoreRecord(storeId: string) {
+  return prisma.store.findUnique({
+    where: {
+      id: storeId
+    },
+    select: {
+      id: true,
+      organizationId: true,
+      timezone: true
+    }
+  });
+}
 
-export async function getDashboardMetricsRecord(storeId: string) {
-  const { startOfMonth, startOfTomorrow, startOfToday } = dateBoundaries();
+export async function getDashboardMetricsRecord(scope: DashboardScope, clock: DashboardClock) {
+  const { storeId } = scope;
+  const today = { from: clock.today, to: clock.today };
+  const thisMonth = { from: clock.monthStart, to: clock.today };
 
   const [
-    todayRevenue,
-    thisMonthRevenue,
+    todayOnline,
+    todaySales,
+    thisMonthOnline,
+    thisMonthSales,
     totalOrders,
     pendingOrders,
     totalProducts,
@@ -21,26 +40,25 @@ export async function getDashboardMetricsRecord(storeId: string) {
       _sum: {
         totalAmount: true
       },
-      where: {
-        ...revenueOrderWhere,
-        createdAt: {
-          gte: startOfToday,
-          lt: startOfTomorrow
-        },
-        storeId
-      }
+      where: onlineRevenueWhere(storeId, today, clock.timeZone)
+    }),
+    prisma.sale.aggregate({
+      _sum: {
+        total: true
+      },
+      where: counterRevenueWhere(scope, today)
     }),
     prisma.order.aggregate({
       _sum: {
         totalAmount: true
       },
-      where: {
-        ...revenueOrderWhere,
-        createdAt: {
-          gte: startOfMonth
-        },
-        storeId
-      }
+      where: onlineRevenueWhere(storeId, thisMonth, clock.timeZone)
+    }),
+    prisma.sale.aggregate({
+      _sum: {
+        total: true
+      },
+      where: counterRevenueWhere(scope, thisMonth)
     }),
     prisma.order.count({
       where: {
@@ -77,10 +95,42 @@ export async function getDashboardMetricsRecord(storeId: string) {
   return {
     lowStockProducts,
     pendingOrders,
-    thisMonthRevenue: todayOrZero(thisMonthRevenue._sum.totalAmount),
-    todayRevenue: todayOrZero(todayRevenue._sum.totalAmount),
+    revenue: {
+      thisMonth: { online: thisMonthOnline._sum.totalAmount, sales: thisMonthSales._sum.total },
+      today: { online: todayOnline._sum.totalAmount, sales: todaySales._sum.total }
+    },
     totalOrders,
     totalProducts
+  };
+}
+
+/**
+ * The chart's days: each revenue order's instant and amount, and completed
+ * sales summed per stored sale day (a handful of rows a day at most).
+ */
+export async function getRevenueTrendRecords(scope: DashboardScope, clock: DashboardClock) {
+  const range = { from: clock.trendFrom, to: clock.today };
+  const [orders, sales] = await Promise.all([
+    prisma.order.findMany({
+      where: onlineRevenueWhere(scope.storeId, range, clock.timeZone),
+      select: {
+        createdAt: true,
+        totalAmount: true
+      }
+    }),
+    prisma.sale.groupBy({
+      _sum: {
+        total: true
+      },
+      by: ["saleDate"],
+      where: counterRevenueWhere(scope, range)
+    })
+  ]);
+
+  return {
+    orders,
+    range,
+    sales: sales.map((row) => ({ saleDate: row.saleDate, total: row._sum.total }))
   };
 }
 
@@ -105,33 +155,65 @@ export async function getRecentOrdersRecord(storeId: string, take = 6) {
   });
 }
 
-export async function getTopProductsRecord(storeId: string, take = 5) {
-  const groups = await prisma.orderItem.groupBy({
-    _sum: {
-      quantity: true,
-      total: true
-    },
-    by: ["productId"],
-    orderBy: {
+/**
+ * Units sold per product, from orders and from sales. Grouped in full rather
+ * than top-N per side: a product fifth in both lists can be first in the sum.
+ * One row per product ever sold, which a catalogue bounds.
+ */
+export async function getProductSalesRecords(scope: DashboardScope) {
+  const [online, sales] = await Promise.all([
+    prisma.orderItem.groupBy({
       _sum: {
-        quantity: "desc"
-      }
-    },
-    take,
-    where: {
-      order: {
-        storeId,
-        status: {
-          not: "CANCELLED"
-        }
+        quantity: true,
+        total: true
       },
-      productId: {
-        not: null
+      by: ["productId"],
+      where: {
+        order: {
+          storeId: scope.storeId,
+          status: {
+            not: "CANCELLED"
+          }
+        },
+        productId: {
+          not: null
+        }
       }
-    }
-  });
-  const productIds = groups.map((group) => group.productId).filter((id): id is string => Boolean(id));
-  const products = await prisma.product.findMany({
+    }),
+    prisma.saleItem.groupBy({
+      _sum: {
+        quantity: true,
+        total: true
+      },
+      by: ["productId"],
+      where: {
+        sale: counterSoldWhere(scope)
+      }
+    })
+  ]);
+
+  return {
+    online: online.flatMap((group) =>
+      group.productId
+        ? [
+            {
+              productId: group.productId,
+              quantity: group._sum.quantity ?? 0,
+              revenue: group._sum.total
+            }
+          ]
+        : []
+    ),
+    sales: sales.map((group) => ({
+      productId: group.productId,
+      quantity: group._sum.quantity ?? 0,
+      revenue: group._sum.total
+    }))
+  };
+}
+
+export async function getProductTitlesRecord(storeId: string, productIds: string[]) {
+  return prisma.product.findMany({
     where: {
       id: {
         in: productIds
@@ -143,14 +225,6 @@ export async function getTopProductsRecord(storeId: string, take = 5) {
       title: true
     }
   });
-  const productsById = new Map(products.map((product) => [product.id, product]));
-
-  return groups.map((group) => ({
-    productId: group.productId ?? "unknown",
-    quantitySold: group._sum.quantity ?? 0,
-    revenue: todayOrZero(group._sum.total),
-    title: productsById.get(group.productId ?? "")?.title ?? "Deleted product"
-  }));
 }
 
 export async function getLowStockProductsRecord(storeId: string, take = 6) {
@@ -181,25 +255,4 @@ export async function getLowStockProductsRecord(storeId: string, take = 6) {
     },
     take
   });
-}
-
-function dateBoundaries() {
-  const now = new Date();
-  const startOfToday = new Date(now);
-  startOfToday.setHours(0, 0, 0, 0);
-
-  const startOfTomorrow = new Date(startOfToday);
-  startOfTomorrow.setDate(startOfTomorrow.getDate() + 1);
-
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-
-  return {
-    startOfMonth,
-    startOfToday,
-    startOfTomorrow
-  };
-}
-
-function todayOrZero(value: unknown) {
-  return value ? String(value) : "0";
 }

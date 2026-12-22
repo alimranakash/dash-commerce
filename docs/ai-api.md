@@ -572,6 +572,11 @@ it computed a total of its own, the AI and the dashboard could quote different
 revenue for the same day and the seller would have no way to tell which was
 lying.
 
+`todayRevenue` and `thisMonthRevenue` are storefront orders (any status but
+cancelled) plus completed sales from the Sales page, on the store's business day
+in its own timezone, and `topProducts` merges units sold both ways — the same
+figures the home page's cards show. `recentOrders` is storefront orders only.
+
 No date range, because the underlying service takes none. The place to ask for a
 windowed figure is a report, which already has one.
 
@@ -599,6 +604,15 @@ Anything else is a 404 that lists the eight. This is a transport for eight named
 reports, not a query language: the key is a closed enum and the loader is a
 lookup in a fixed table, so there is no path by which a caller's string becomes a
 function name, a table name, or a query.
+
+The `customers` report counts a customer's purchases both ways: storefront
+orders (any status but cancelled) and completed sales from the Sales page. Its
+`frequency` buckets are purchases, `returning` is a customer with more than one,
+and each of `topCustomers` carries `orders`, `sales` and `purchased` — the last
+being both, less what the sales' returns credited. `GET /customers` follows the
+same rule: `totalSpent` and `lastPurchaseAt` cover both, `saleCount` sits beside
+`orderCount`, and `orderCount` and `lastOrderAt` stay storefront orders alone. A
+sale has a day rather than a moment, so `lastPurchaseAt` dates it at 12:00 UTC.
 
 An unsupported `?range` is a 400 rather than a silent fallback to 30 days —
 `parseReportRange` does fall back for the dashboard, which is right for a URL a

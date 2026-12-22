@@ -617,7 +617,8 @@ const aiCustomersReportSchema = z.object({
     returning: z.number(),
     total: z.number()
   }),
-  topCustomers: z.array(reportTopCustomerSchema)
+  // `sales` counts completed sales from the Sales page; `purchased` covers both.
+  topCustomers: z.array(reportTopCustomerSchema.extend({ sales: z.number() }))
 });
 
 const aiIncompleteOrdersReportSchema = z.object({
@@ -746,6 +747,11 @@ export type AiCustomerQuery = z.infer<typeof aiCustomerQuerySchema>;
  *
  * `totalSpent` is a string for the same reason every other money field is: a
  * Decimal through `JSON.stringify` becomes a float and loses paisa.
+ *
+ * A customer buys two ways — storefront orders and sales staff record on the
+ * Sales page — and `totalSpent` and `lastPurchaseAt` cover both, as the
+ * dashboard's customer list does (`customers/customer-purchases.ts`).
+ * `orderCount` and `lastOrderAt` stay storefront orders alone.
  */
 export const aiCustomerSchema = z.strictObject({
   createdAt: z.string(),
@@ -754,10 +760,15 @@ export const aiCustomerSchema = z.strictObject({
   email: z.string().nullable(),
   id: z.string(),
   lastOrderAt: z.string().nullable(),
+  /** The latest order or completed sale. A sale is dated by its day, at 12:00 UTC. */
+  lastPurchaseAt: z.string().nullable(),
   name: z.string(),
   orderCount: z.number().int(),
   /** Masked, e.g. `+8801*****89`. */
   phone: z.string(),
+  /** Completed sales recorded on the Sales page. */
+  saleCount: z.number().int(),
+  /** Orders and completed sales, less what the sales' returns credited. */
   totalSpent: z.string()
 });
 

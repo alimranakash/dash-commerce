@@ -11,8 +11,8 @@
  */
 
 /* ---- Tailwind utilities ----------------------------------------------
-   489 overrides derived from 502 colour utilities
-   found across 1098 source files. */
+   488 overrides derived from 503 colour utilities
+   found across 1100 source files. */
 
 [data-theme="dark"] .divide-\[\#ececf5\] > :where(:not(:last-child)),
 [data-theme="dark"] .border-\[\#e6e6ee\],
@@ -239,6 +239,10 @@
 
 [data-theme="dark"] .bg-\[\#e7f3ff\] {
   background-color: #082038;
+}
+
+[data-theme="dark"] .bg-\[\#e8590c\] {
+  background-color: #e8590c;
 }
 
 [data-theme="dark"] .bg-\[\#eaf8ff\] {
@@ -638,10 +642,6 @@
   background-color: #6438e8;
 }
 
-[data-theme="dark"] .hover\:bg-\[\#6841ed\]:hover {
-  background-color: #6841ed;
-}
-
 [data-theme="dark"] .hover\:bg-\[\#6d28d9\]:hover,
 [data-theme="dark"] .hover\:bg-\[\#6D28D9\]:hover {
   background-color: #6d28d9;
@@ -824,17 +824,16 @@
   border-color: #363246;
 }
 
-[data-theme="dark"] .border-\[\#ebeaf2\],
+[data-theme="dark"] .border-\[\#ecebf2\],
+[data-theme="dark"] .border-\[\#f0eff6\] {
+  border-color: #383741;
+}
+
 [data-theme="dark"] .border-\[\#ecebf3\],
 [data-theme="dark"] .border-\[\#eeedf5\],
 [data-theme="dark"] .border-\[\#efedf6\],
 [data-theme="dark"] .border-\[\#f0eff7\] {
   border-color: #383642;
-}
-
-[data-theme="dark"] .border-\[\#ecebf2\],
-[data-theme="dark"] .border-\[\#f0eff6\] {
-  border-color: #383741;
 }
 
 [data-theme="dark"] .border-\[\#ececf7\] {

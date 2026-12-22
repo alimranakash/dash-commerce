@@ -1,3 +1,5 @@
+import { centsToAmount } from "../analytics/dashboard-revenue";
+import { summarizeCustomerPurchases } from "../customers/customer-purchases";
 import { getCustomerPageForStore } from "../customers/customer.repository";
 import { maskEmail, maskPhone, toIsoString } from "./ai-redact";
 import {
@@ -21,8 +23,9 @@ import {
  * leaked key cannot be turned into a marketing list.
  *
  * `totalSpent` is summed here rather than in SQL because the repository already
- * loads the orders for the count, and a second aggregate query could disagree
- * with the list it describes.
+ * loads the orders and sales for the counts, and a second aggregate query could
+ * disagree with the list it describes. What counts is `customer-purchases.ts`'s
+ * rule, the one the dashboard's customer list uses.
  */
 export async function getAiCustomerPage(
   storeId: string,
@@ -54,22 +57,21 @@ export async function getAiCustomerPage(
 type CustomerRow = Awaited<ReturnType<typeof getCustomerPageForStore>>[number];
 
 function toAiCustomer(customer: CustomerRow, fallbackCurrency: string) {
-  const totalSpent = customer.orders.reduce(
-    (total, order) => total + Number(order.totalAmount),
-    0
-  );
+  const purchases = summarizeCustomerPurchases(customer);
 
   return {
     createdAt: toIsoString(customer.createdAt),
     currency: customer.orders[0]?.currency ?? fallbackCurrency,
     email: maskEmail(customer.email),
     id: customer.id,
-    lastOrderAt: customer.orders[0] ? toIsoString(customer.orders[0].createdAt) : null,
+    lastOrderAt: purchases.lastOrderAt ? toIsoString(purchases.lastOrderAt) : null,
+    lastPurchaseAt: purchases.lastPurchaseAt ? toIsoString(purchases.lastPurchaseAt) : null,
     name: customer.name,
-    orderCount: customer.orders.length,
+    orderCount: purchases.orderCount,
     phone: maskPhone(customer.phone),
-    // Fixed to two places rather than left as a float: this is money, and the
+    saleCount: purchases.saleCount,
+    // Two places, from whole cents rather than a float: this is money, and the
     // rest of the API states money as a string for exactly that reason.
-    totalSpent: totalSpent.toFixed(2)
+    totalSpent: centsToAmount(purchases.spentCents)
   };
 }

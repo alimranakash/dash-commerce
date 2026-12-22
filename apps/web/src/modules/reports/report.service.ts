@@ -3,6 +3,7 @@ import {
   getIncompleteOrderReportRecords
 } from "../abandoned-carts/abandoned-cart.repository";
 import { getAbandonedCartCutoff } from "../abandoned-carts/abandoned-cart.service";
+import { summarizeCustomerPurchases } from "../customers/customer-purchases";
 import { incompleteOrderFailureLabels } from "../abandoned-carts/incomplete-order-labels";
 import type { IncompleteOrderFailureCode } from "../abandoned-carts/abandoned-cart.types";
 import {
@@ -154,22 +155,31 @@ export async function getCustomersReport(storeId: string, fallbackCurrency: stri
   const customers = await getCustomersReportRecords(storeId);
   const window = reportWindow(range);
   const recentStart = window.start;
-  const customerSummaries = customers.map((customer) => ({ name: customer.name, orders: customer.orders.length, purchased: sum(customer.orders.map((order) => Number(order.totalAmount))) }));
-  const topCustomers = [...customerSummaries].sort((a, b) => b.purchased - a.purchased).slice(0, 10);
+  // Orders and completed sales, as the Customers page counts them.
+  const customerSummaries = customers.map((customer) => {
+    const purchases = summarizeCustomerPurchases(customer);
+
+    return { name: customer.name, orders: purchases.orderCount, purchaseCount: purchases.purchaseCount, purchased: purchases.spentCents / 100, sales: purchases.saleCount };
+  });
+  const topCustomers = customerSummaries
+    .filter((customer) => customer.purchaseCount > 0)
+    .sort((a, b) => b.purchased - a.purchased)
+    .slice(0, 10)
+    .map(({ name, orders, purchased, sales }) => ({ name, orders, purchased, sales }));
   const totalRevenue = sum(customerSummaries.map((customer) => customer.purchased));
 
   return {
     currency: customers.flatMap((customer) => customer.orders)[0]?.currency ?? fallbackCurrency,
     frequency: [
-      { label: "1 Order", value: customers.filter((customer) => customer.orders.length === 1).length },
-      { label: "2-3 Orders", value: customers.filter((customer) => customer.orders.length >= 2 && customer.orders.length <= 3).length },
-      { label: "4+ Orders", value: customers.filter((customer) => customer.orders.length >= 4).length }
+      { label: "1 Purchase", value: customerSummaries.filter((customer) => customer.purchaseCount === 1).length },
+      { label: "2-3 Purchases", value: customerSummaries.filter((customer) => customer.purchaseCount >= 2 && customer.purchaseCount <= 3).length },
+      { label: "4+ Purchases", value: customerSummaries.filter((customer) => customer.purchaseCount >= 4).length }
     ],
     growth: timeSeries(window.length, window.unit, recentStart, customers.filter((customer) => customer.createdAt >= recentStart), () => 1),
     metrics: {
       averageValue: customers.length ? totalRevenue / customers.length : 0,
       newCustomers: customers.filter((customer) => customer.createdAt >= recentStart).length,
-      returning: customers.filter((customer) => customer.orders.length > 1).length,
+      returning: customerSummaries.filter((customer) => customer.purchaseCount > 1).length,
       total: customers.length
     },
     topCustomers
