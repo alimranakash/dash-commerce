@@ -3,8 +3,10 @@ import {
   createCustomerRecord,
   findCustomerPickRecords,
   getCustomerRecordsForStore,
+  getLatestCustomerAddresses,
   listCustomerPhonesForStore
 } from "./customer.repository";
+import { formatCustomerAddress } from "./customer-address";
 import { customerPhoneForStorage, customerPhoneMatchKey } from "./customer-phone";
 import { counterCustomerSchema, type CounterCustomerInput } from "./customer.schema";
 import type { CustomerSummary } from "./customer.types";
@@ -38,6 +40,7 @@ export async function createCounterCustomer(
 
   try {
     const customer = await createCustomerRecord({
+      address: data.address,
       name: data.name,
       phone: customerPhoneForStorage(data.phone),
       storeId
@@ -59,6 +62,13 @@ export async function createCounterCustomer(
   }
 }
 
+/** A customer's most recent address in this store, as one line; null for none or another store's id. */
+export async function getCustomerAddressLine(storeId: string, customerId: string) {
+  const addresses = await getLatestCustomerAddresses(storeId, [customerId]);
+
+  return formatCustomerAddress(addresses.get(customerId));
+}
+
 /** This store's customers by id, as a picker shows them. An id from elsewhere finds nothing. */
 export function getCustomerPickRecords(storeId: string, customerIds: string[]) {
   return findCustomerPickRecords(storeId, customerIds);
@@ -75,12 +85,16 @@ export async function findCustomersByPhone(storeId: string, phone: string) {
 }
 
 export async function getCustomersForStore(storeId: string, fallbackCurrency: string): Promise<CustomerSummary> {
-  const customers = await getCustomerRecordsForStore(storeId);
+  const [customers, addresses] = await Promise.all([
+    getCustomerRecordsForStore(storeId),
+    getLatestCustomerAddresses(storeId)
+  ]);
   const newCustomerStart = new Date();
   newCustomerStart.setDate(newCustomerStart.getDate() - 30);
   newCustomerStart.setHours(0, 0, 0, 0);
 
   const rows = customers.map((customer) => ({
+    address: formatCustomerAddress(addresses.get(customer.id)),
     createdAt: customer.createdAt,
     currency: customer.orders[0]?.currency ?? fallbackCurrency,
     email: customer.email,

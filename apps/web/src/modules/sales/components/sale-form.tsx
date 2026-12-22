@@ -7,7 +7,12 @@ import { useActionState, useEffect, useId, useLayoutEffect, useMemo, useRef, use
 import { useUpgradePrompt } from "../../billing/components/plan-upgrade-provider";
 import type { SaleActionState } from "../sale.actions";
 import type { SaleCustomerOption } from "../sale-customer";
-import { SALE_DISCOUNT_MAX_PERCENT, saleDiscountCents, type SaleDiscountType } from "../sale-discount";
+import {
+  SALE_DISCOUNT_MAX_PERCENT,
+  saleDiscountCents,
+  saleExtraDiscountCents,
+  type SaleDiscountType
+} from "../sale-discount";
 import {
   buildSaleScanCatalogue,
   emptySaleLine,
@@ -27,6 +32,8 @@ import { SaleScanBox, type SaleScanOrigin } from "./sale-scan-box";
 export type SaleFormValue = {
   customerId?: string | null;
   discount?: string;
+  /** The extra discount on top of `discount`, which an edit reopens on its own. */
+  extraDiscount?: string;
   items?: SaleLine[];
   /** The sale's current customer opted in to earn on it — read on the server. */
   loyaltyOptedIn?: boolean;
@@ -94,6 +101,7 @@ export function SaleForm({ action, cancelHref, currency, customers, loyaltyLive,
   const [discount, setDiscount] = useState(sale?.discount ?? "0.00");
   // A saved sale stores only the amount its discount came to, so it reopens as one.
   const [discountType, setDiscountType] = useState<SaleDiscountType>("AMOUNT");
+  const [extraDiscount, setExtraDiscount] = useState(sale?.extraDiscount ?? "0.00");
   const [tax, setTax] = useState(sale?.tax ?? "0.00");
   const [shipping, setShipping] = useState(sale?.shipping ?? "0.00");
   const [paidAmount, setPaidAmount] = useState(sale?.paidAmount ?? "0.00");
@@ -109,8 +117,8 @@ export function SaleForm({ action, cancelHref, currency, customers, loyaltyLive,
   const productMap = scanCatalogue.products;
   const formRef = useRef<HTMLFormElement>(null);
   const totals = useMemo(
-    () => calculateTotals(items, discount, discountType, tax, shipping, paidAmount),
-    [discount, discountType, items, paidAmount, shipping, tax]
+    () => calculateTotals(items, discount, discountType, extraDiscount, tax, shipping, paidAmount),
+    [discount, discountType, extraDiscount, items, paidAmount, shipping, tax]
   );
   const discountOverLimit = discountType === "PERCENT" && Number(discount) > SALE_DISCOUNT_MAX_PERCENT;
   const itemCount = items.reduce((count, item) => count + (item.productId ? item.quantity : 0), 0);
@@ -421,6 +429,15 @@ export function SaleForm({ action, cancelHref, currency, customers, loyaltyLive,
                   </span>
                 ) : null}
               </FieldError>
+              <div className="grid gap-1">
+                <AmountInput errors={state.fieldErrors} label="Extra discount" name="extraDiscount" onChange={setExtraDiscount} symbol={currencySymbol} value={extraDiscount} />
+                {/* Money on top of the discount, never past what that left — the server caps it the same way. */}
+                {Number(extraDiscount) > 0 && totals.extraDiscount < Number(extraDiscount) ? (
+                  <span className="text-[11px] font-medium text-amber-700">
+                    Only {formatSaleMoney(totals.extraDiscount, currency)} can come off after the discount.
+                  </span>
+                ) : null}
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <AmountInput errors={state.fieldErrors} label="Tax" name="tax" onChange={setTax} symbol={currencySymbol} value={tax} />
                 <AmountInput errors={state.fieldErrors} label="Shipping" name="shipping" onChange={setShipping} symbol={currencySymbol} value={shipping} />
@@ -437,6 +454,9 @@ export function SaleForm({ action, cancelHref, currency, customers, loyaltyLive,
                     label={discountType === "PERCENT" ? `Discount (${Number(discount)}%)` : "Discount"}
                     value={`− ${formatSaleMoney(totals.discount, currency)}`}
                   />
+                ) : null}
+                {totals.extraDiscount > 0 ? (
+                  <SummaryRow label="Extra discount" value={`− ${formatSaleMoney(totals.extraDiscount, currency)}`} />
                 ) : null}
                 {Number(tax) > 0 ? <SummaryRow label="Tax" value={`+ ${formatSaleMoney(Number(tax), currency)}`} /> : null}
                 {Number(shipping) > 0 ? <SummaryRow label="Shipping" value={`+ ${formatSaleMoney(Number(shipping), currency)}`} /> : null}
@@ -597,16 +617,20 @@ function lineTotal(item: SaleLine) {
   return Math.max((Number(item.unitPrice) || 0) * item.quantity - (Number(item.discount) || 0), 0);
 }
 
-function calculateTotals(items: SaleLine[], discount: string, discountType: SaleDiscountType, tax: string, shipping: string, paid: string) {
+function calculateTotals(items: SaleLine[], discount: string, discountType: SaleDiscountType, extraDiscount: string, tax: string, shipping: string, paid: string) {
   const subtotal = items.reduce((total, item) => total + lineTotal(item), 0);
-  // The rule the server saves with, so the total on screen is the total recorded.
-  const discountAmount = saleDiscountCents(Math.round(subtotal * 100), discount, discountType) / 100;
-  const total = Math.max(subtotal - discountAmount + (Number(tax) || 0) + (Number(shipping) || 0), 0);
+  // The rules the server saves with, so the total on screen is the total recorded.
+  const discountCents = saleDiscountCents(Math.round(subtotal * 100), discount, discountType);
+  const extraCents = saleExtraDiscountCents(Math.round(subtotal * 100), discountCents, extraDiscount);
+  const discountAmount = discountCents / 100;
+  const extraAmount = extraCents / 100;
+  const total = Math.max(subtotal - discountAmount - extraAmount + (Number(tax) || 0) + (Number(shipping) || 0), 0);
   const paidAmount = Math.min(Number(paid) || 0, total);
   return {
     change: Math.max((Number(paid) || 0) - total, 0),
     discount: discountAmount,
     due: Math.max(total - paidAmount, 0),
+    extraDiscount: extraAmount,
     subtotal,
     total
   };

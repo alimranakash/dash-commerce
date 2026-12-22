@@ -1676,7 +1676,12 @@ model Sale {
   paymentMethod  SalePaymentMethod @map("payment_method")
   saleDate       DateTime          @map("sale_date")
   subtotal       Decimal           @default(0) @db.Decimal(12, 2)
+  /// Everything the sale itself took off the subtotal, the extra discount included.
   discount       Decimal           @default(0) @db.Decimal(12, 2)
+  /// The part of `discount` that was the counter's extra discount, kept so the
+  /// receipt can show it on its own line and an edit reopens both fields. Already
+  /// inside `discount`: nothing that adds a sale up reads this.
+  extraDiscount  Decimal           @default(0) @map("extra_discount") @db.Decimal(12, 2)
   tax            Decimal           @default(0) @db.Decimal(12, 2)
   shipping       Decimal           @default(0) @db.Decimal(12, 2)
   total          Decimal           @default(0) @db.Decimal(12, 2)

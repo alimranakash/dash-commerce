@@ -68,6 +68,9 @@ export function SaleReceipt({ paper, receipt, ref }: SaleReceiptProps) {
       <div className="r-totals">
         <Row label="Subtotal" value={totals.subtotal} />
         {totals.discount ? <Row label="Discount" value={`− ${totals.discount}`} /> : null}
+        {totals.extraDiscount ? (
+          <Row label="Extra discount" value={`− ${totals.extraDiscount}`} />
+        ) : null}
         {totals.tax ? <Row label="Tax" value={`+ ${totals.tax}`} /> : null}
         {totals.shipping ? <Row label="Shipping" value={`+ ${totals.shipping}`} /> : null}
         <Row className="r-grand" label="Total" value={totals.total} />

@@ -46,7 +46,7 @@ function matchesCustomerFilter(customer: CustomerRow, filter: CustomerFilterKey)
 function matchesCustomerSearch(customer: CustomerRow, search: string) {
   if (!search) return true;
   const query = search.toLowerCase();
-  return [customer.name, customer.email, customer.phone].some((value) => value?.toLowerCase().includes(query));
+  return [customer.name, customer.email, customer.phone, customer.address].some((value) => value?.toLowerCase().includes(query));
 }
 
 function parseCustomerFilter(value: string): CustomerFilterKey {

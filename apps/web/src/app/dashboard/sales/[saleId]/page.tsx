@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ComponentType } from "react";
 import { DashboardShell } from "../../../../components/dashboard/dashboard-shell";
+import { getCustomerAddressLine } from "../../../../modules/customers/customer.service";
 import { SalePaymentStatusBadge, SaleStatusBadge, saleTypeLabel } from "../../../../modules/sales/components/sale-badges";
 import { paymentMethodLabel, SaleRemoveButton } from "../../../../modules/sales/components/sale-list";
 import { SalePaymentForm } from "../../../../modules/sales/components/sale-payment-form";
@@ -32,6 +33,8 @@ export default async function SaleDetailsPage({ params, searchParams }: SaleDeta
   const error = typeof query.error === "string" ? query.error.slice(0, 300) : null;
 
   if (!sale) notFound();
+
+  const customerAddress = sale.customer ? await getCustomerAddressLine(store.id, sale.customer.id) : null;
 
   // Live returns lock the sale's lines and amounts: no edit, no void, payments only.
   const liveReturns = sale.returns
@@ -99,6 +102,7 @@ export default async function SaleDetailsPage({ params, searchParams }: SaleDeta
               <InfoTile label="Phone" value={sale.customer?.phone ?? "No phone"} />
               <InfoTile label="Email" value={sale.customer?.email ?? "No email"} />
               <InfoTile label="Sale Type" value={saleTypeLabel(sale.saleType)} />
+              {customerAddress ? <InfoTile className="sm:col-span-2" label="Address" value={customerAddress} /> : null}
             </dl>
           </section>
 
@@ -181,8 +185,8 @@ export default async function SaleDetailsPage({ params, searchParams }: SaleDeta
   );
 }
 
-function InfoTile({ label, value }: { label: string; value: string }) {
-  return <div className="rounded-lg border border-[#efedf7] bg-[#faf9ff] p-4"><dt className="text-xs font-semibold text-[#777985]">{label}</dt><dd className="mb-0 mt-2 text-sm font-medium text-[#20212a]">{value}</dd></div>;
+function InfoTile({ className = "", label, value }: { className?: string; label: string; value: string }) {
+  return <div className={`rounded-lg border border-[#efedf7] bg-[#faf9ff] p-4 ${className}`}><dt className="text-xs font-semibold text-[#777985]">{label}</dt><dd className="mb-0 mt-2 text-sm font-medium text-[#20212a]">{value}</dd></div>;
 }
 
 function SummaryMetric({ icon: Icon, label, value }: { icon: ComponentType<{ className?: string }>; label: string; value: string }) {

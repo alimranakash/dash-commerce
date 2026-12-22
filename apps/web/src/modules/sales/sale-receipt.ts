@@ -29,8 +29,11 @@ export type ReceiptSaleRecord = {
   completedAt: Date | null;
   createdAt: Date;
   customer: { name: string; phone: string | null } | null;
+  /** Everything the sale took off, the extra discount included. */
   discount: Money;
   dueAmount: Money;
+  /** The part of `discount` that was the extra discount; absent on a record read without it. */
+  extraDiscount?: Money | undefined;
   items: ReadonlyArray<{
     discount: Money;
     id: string;
@@ -117,6 +120,7 @@ export type SaleReceiptView = {
   };
   totals: {
     discount: string | null;
+    extraDiscount: string | null;
     shipping: string | null;
     subtotal: string;
     tax: string | null;
@@ -189,6 +193,14 @@ export function buildSaleReceipt(
 ): SaleReceiptView {
   const money = (value: Money) => formatSaleMoney(Number(value.toString()), store.currency);
   const ifPositive = (value: Money) => (Number(value.toString()) > 0 ? money(value) : null);
+  const centsIfPositive = (cents: number) =>
+    cents > 0 ? formatSaleMoney(cents / 100, store.currency) : null;
+  // `discount` stores the extra discount too; each part is printed on its own line.
+  const discountCents = Math.round(Number(sale.discount.toString()) * 100);
+  const extraCents = Math.min(
+    Math.round(Number(sale.extraDiscount?.toString() ?? "0") * 100),
+    discountCents
+  );
   const phone = maskPhone(sale.customer?.phone);
   const liveReturns = (sale.returns ?? []).filter((saleReturn) => saleReturn.status === "COMPLETED");
   const refundedCents = liveReturns.reduce(
@@ -240,7 +252,8 @@ export function buildSaleReceipt(
       phone: settings?.contactPhone?.trim() || settings?.supportPhone?.trim() || null
     },
     totals: {
-      discount: ifPositive(sale.discount),
+      discount: centsIfPositive(discountCents - extraCents),
+      extraDiscount: centsIfPositive(extraCents),
       shipping: ifPositive(sale.shipping),
       subtotal: money(sale.subtotal),
       tax: ifPositive(sale.tax),

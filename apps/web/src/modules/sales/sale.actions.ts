@@ -206,6 +206,7 @@ export type SaleCustomerResult =
     };
 
 export async function createSaleCustomerAction(input: {
+  address?: string | undefined;
   name: string;
   phone: string;
 }): Promise<SaleCustomerResult> {
@@ -321,7 +322,7 @@ function counterErrorState(
       fieldErrors: Object.fromEntries(
         error.issues.map((issue) => [String(issue.path[0] ?? "form"), issue.message])
       ),
-      message: "Check the customer's name and phone number.",
+      message: "Check the customer's details.",
       status: "error"
     };
   }
@@ -353,6 +354,7 @@ function saleInputFromFormData(formData: FormData): CreateSaleInput {
     discount: stringValue(formData.get("discount")) || "0",
     // Left out by a form older than the switch, which can only have meant an amount.
     discountType: optionalValue(formData.get("discountType")) as CreateSaleInput["discountType"],
+    extraDiscount: stringValue(formData.get("extraDiscount")) || "0",
     items: Array.from({ length: rowCount }, (_, index) => ({
       discount: discounts[index] || "0",
       productId: productIds[index] ?? "",

@@ -129,6 +129,7 @@ import {
   customerPhoneMatchKey
 } from "../apps/web/src/modules/customers/customer-phone";
 import { counterCustomerSchema } from "../apps/web/src/modules/customers/customer.schema";
+import { formatCustomerAddress } from "../apps/web/src/modules/customers/customer-address";
 import { maskRecipient } from "../apps/web/src/modules/notifications/notifications.redact";
 
 const ROOT = process.cwd();
@@ -4362,6 +4363,22 @@ check(
     ) === JSON.stringify({ name: "Rahim", phone: "+880 1712-345678" })
 );
 check(
+  "the counter's address is optional, one trimmed line, blank meaning none, and at most 320 characters",
+  counterCustomerSchema.safeParse({ name: "Rahim", phone: "01712345678" }).data?.address === undefined &&
+    counterCustomerSchema.safeParse({ address: "   ", name: "Rahim", phone: "01712345678" }).data?.address === undefined &&
+    counterCustomerSchema.safeParse({ address: " House 12, Road 5, Dhanmondi ", name: "Rahim", phone: "01712345678" }).data?.address ===
+      "House 12, Road 5, Dhanmondi" &&
+    !counterCustomerSchema.safeParse({ address: "x".repeat(321), name: "Rahim", phone: "01712345678" }).success
+);
+check(
+  "an address reads as one line: a counter's as typed, a checkout's parts joined, empty and repeated parts skipped",
+  formatCustomerAddress({ addressLine1: "House 12, Road 5, Dhanmondi", district: "" }) === "House 12, Road 5, Dhanmondi" &&
+    formatCustomerAddress({ addressLine1: "House 3", area: "Mirpur", city: "Dhaka", district: "Dhaka", postalCode: "1216" }) ===
+      "House 3, Mirpur, Dhaka, 1216" &&
+    formatCustomerAddress(null) === null &&
+    formatCustomerAddress({ addressLine1: "  " }) === null
+);
+check(
   "a Bangladesh number is stored in one spelling, so the unique index settles two saves of it; anything else as typed",
   customerPhoneForStorage("+880 1712-345678") === "01712345678" &&
     customerPhoneForStorage("1712345678") === "01712345678" &&
@@ -4439,7 +4456,8 @@ check(
       /if \(inFlight\.current\b/.test(text) &&
       /disabled=\{isPending/.test(text)
   ) &&
-    (counterSource.create.match(/onKeyDown=\{saveOnEnter\}/g) ?? []).length === 2 &&
+    // Name, phone and address: Enter in any of them saves the customer.
+    (counterSource.create.match(/onKeyDown=\{saveOnEnter\}/g) ?? []).length === 3 &&
     /if \(event\.key === "Enter"\) \{\s*event\.preventDefault\(\);/.test(counterSource.create) &&
     /onKeyDown=\{pickFirstOnEnter\}/.test(counterSource.picker) &&
     /if \(event\.key === "Enter"\) \{\s*event\.preventDefault\(\);/.test(counterSource.picker)
@@ -4454,12 +4472,12 @@ check(
     )
 );
 check(
-  "saving a customer: the sales plan, this store from the session, a name and a number from the browser and nothing else",
+  "saving a customer: the sales plan, this store from the session, a name, a number and an optional address from the browser and nothing else",
   (() => {
     const body = functionBody(counterSource.actions, "createSaleCustomerAction");
 
     return (
-      /createSaleCustomerAction\(input: \{\s*name: string;\s*phone: string;\s*\}\)/.test(body) &&
+      /createSaleCustomerAction\(input: \{\s*address\?: string \| undefined;\s*name: string;\s*phone: string;\s*\}\)/.test(body) &&
       body.indexOf("const store = await requireStore();") > -1 &&
       body.indexOf('requirePlanFeature(store.id, "sales")') > -1 &&
       body.indexOf('requirePlanFeature(store.id, "sales")') <
@@ -4495,9 +4513,12 @@ check(
         "where: { id: { in: customerIds }, storeId }"
       ) &&
       functionBody(repository, "listCustomerPhonesForStore").includes("where: { storeId }") &&
-      /createCustomerRecord\(data: \{ name: string; phone: string; storeId: string \}\)/.test(
+      /createCustomerRecord\(data: \{\s*address\?: string \| undefined;\s*name: string;\s*phone: string;\s*storeId: string;\s*\}\)/.test(
         repository
-      )
+      ) &&
+      // The address it saves alongside is the same store's.
+      functionBody(repository, "createCustomerRecord").includes("storeId: customer.storeId") &&
+      functionBody(repository, "getLatestCustomerAddresses").includes("storeId")
     );
   })()
 );

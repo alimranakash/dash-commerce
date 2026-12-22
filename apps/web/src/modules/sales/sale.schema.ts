@@ -43,6 +43,8 @@ export const saleBaseSchema = z.object({
     .transform((value) => value || undefined),
   discount: moneySchema.default("0"),
   discountType: saleDiscountTypeSchema.default("AMOUNT"),
+  /** Money taken off on top of `discount` — see `saleExtraDiscountCents`. */
+  extraDiscount: moneySchema.default("0"),
   items: z.array(saleItemSchema).min(1, "Add at least one product."),
   loyaltyOptIn: saleLoyaltyOptInSchema.default("keep"),
   notes: z.string().trim().max(2000).optional(),

@@ -1,4 +1,6 @@
 export type CustomerRow = {
+  /** Their most recent address in this store, as one line, or null when none was ever given. */
+  address: string | null;
   createdAt: Date;
   currency: string;
   email: string | null;

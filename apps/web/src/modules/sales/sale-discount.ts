@@ -30,6 +30,17 @@ export function saleDiscountCents(subtotalCents: number, value: string, type: Sa
   return Math.min(toHundredths(value), subtotal);
 }
 
+/**
+ * The cents the extra discount takes off on top of `discountCents`, the sale's
+ * own discount already worked out. Always money, never a percentage, and capped
+ * at what the first discount left, so the two together never pass the subtotal.
+ * It is stored inside `Sale.discount` with the first, and on its own in
+ * `Sale.extraDiscount` only so the receipt and an edit can show the split.
+ */
+export function saleExtraDiscountCents(subtotalCents: number, discountCents: number, value: string) {
+  return Math.min(toHundredths(value), Math.max(subtotalCents - discountCents, 0));
+}
+
 /** "12.5" → 1250, for money (cents) and percentages (basis points) alike; anything unusable is 0. */
 function toHundredths(value: string) {
   const number = Number(value);

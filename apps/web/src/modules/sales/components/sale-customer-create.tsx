@@ -16,7 +16,8 @@ type SaleCustomerCreateProps = {
 };
 
 /**
- * Saves a new customer from inside the sale form, without leaving it.
+ * Saves a new customer from inside the sale form, without leaving it, with an
+ * address when staff have one (optional — it is saved as the customer's address).
  *
  * The inputs carry no `name`, so they never ride along with the sale: the
  * customer is saved by its own call, and only the id it comes back with is
@@ -35,6 +36,7 @@ export function SaleCustomerCreate({
   const { openUpgrade } = useUpgradePrompt();
   const [name, setName] = useState(draft.name);
   const [phone, setPhone] = useState(draft.phone);
+  const [address, setAddress] = useState("");
   const [result, setResult] = useState<SaleCustomerResult | null>(null);
   const [isPending, startTransition] = useTransition();
   const inFlight = useRef(false);
@@ -57,7 +59,7 @@ export function SaleCustomerCreate({
     inFlight.current = true;
     startTransition(async () => {
       try {
-        const next = await createSaleCustomerAction({ name, phone });
+        const next = await createSaleCustomerAction({ address, name, phone });
 
         if (next.status === "created") {
           onCreated(next.customer);
@@ -96,11 +98,13 @@ export function SaleCustomerCreate({
           Cancel
         </button>
       </div>
-      <div className="grid gap-2 sm:grid-cols-2">
-        <label className="grid gap-1">
+      {/* Side by side only when the card has room for both; never wider than the card. */}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2">
+        <label className="grid min-w-0 gap-1">
           Name
           <input
             autoComplete="off"
+            className="w-full min-w-0"
             maxLength={120}
             onChange={(event) => setName(event.target.value)}
             onKeyDown={saveOnEnter}
@@ -110,10 +114,11 @@ export function SaleCustomerCreate({
           />
           {fieldErrors?.name ? <span className="field-error">{fieldErrors.name}</span> : null}
         </label>
-        <label className="grid gap-1">
+        <label className="grid min-w-0 gap-1">
           Phone
           <input
             autoComplete="off"
+            className="w-full min-w-0"
             inputMode="tel"
             maxLength={30}
             onChange={(event) => {
@@ -127,6 +132,21 @@ export function SaleCustomerCreate({
             value={phone}
           />
           {fieldErrors?.phone ? <span className="field-error">{fieldErrors.phone}</span> : null}
+        </label>
+        <label className="col-span-full grid min-w-0 gap-1">
+          <span>
+            Address <span className="font-normal text-[#686a76]">(optional)</span>
+          </span>
+          <input
+            autoComplete="off"
+            className="w-full min-w-0"
+            maxLength={320}
+            onChange={(event) => setAddress(event.target.value)}
+            onKeyDown={saveOnEnter}
+            placeholder="House, road, area, city"
+            value={address}
+          />
+          {fieldErrors?.address ? <span className="field-error">{fieldErrors.address}</span> : null}
         </label>
       </div>
 

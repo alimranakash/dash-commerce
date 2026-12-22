@@ -98,7 +98,9 @@ export default async function EditSalePage({ params }: EditSalePageProps) {
           products={toSaleProductOptions(products, variantsByProduct, taxonomyByProduct)}
           sale={{
             customerId: sale.customerId,
-            discount: sale.discount.toString(),
+            // `discount` stores both; each field reopens holding its own part.
+            discount: sale.discount.minus(sale.extraDiscount).toFixed(2),
+            extraDiscount: sale.extraDiscount.toFixed(2),
             items: sale.items.map((item) => ({
               discount: item.discount.toString(),
               id: item.id,

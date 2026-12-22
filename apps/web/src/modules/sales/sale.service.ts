@@ -17,7 +17,7 @@ import {
   type SaleFilters
 } from "./sale.repository";
 import { parseSaleDate } from "./sale-date";
-import { saleDiscountCents, type SaleDiscountType } from "./sale-discount";
+import { saleDiscountCents, saleExtraDiscountCents, type SaleDiscountType } from "./sale-discount";
 import {
   centsToMoney as returnCentsToMoney,
   moneyToCents as storedMoneyToCents,
@@ -75,7 +75,7 @@ export async function createSale(context: SaleContext, input: CreateSaleInput) {
     }
 
     const items = await prepareItems(tx, context.storeId, data.items);
-    const totals = calculateTotals(items, data.discount, data.discountType, data.tax, data.shipping, data.paidAmount);
+    const totals = calculateTotals(items, data.discount, data.discountType, data.extraDiscount, data.tax, data.shipping, data.paidAmount);
     const saleNumber = await createSaleNumber(context.storeId);
     const shouldComplete = data.status === "COMPLETED";
 
@@ -85,6 +85,7 @@ export async function createSale(context: SaleContext, input: CreateSaleInput) {
         customerId: data.customerId ?? null,
         discount: totals.discount,
         dueAmount: totals.dueAmount,
+        extraDiscount: totals.extraDiscount,
         notes: data.notes ?? null,
         organizationId: context.organizationId,
         paidAmount: totals.paidAmount,
@@ -160,7 +161,7 @@ export async function updateSale(context: SaleContext, saleId: string, input: Up
     }
 
     const items = await prepareItems(tx, context.storeId, data.items);
-    const totals = calculateTotals(items, data.discount, data.discountType, data.tax, data.shipping, data.paidAmount);
+    const totals = calculateTotals(items, data.discount, data.discountType, data.extraDiscount, data.tax, data.shipping, data.paidAmount);
     const stockWasDeducted = existing.status === "COMPLETED";
     const shouldDeductStock = data.status === "COMPLETED";
 
@@ -183,6 +184,7 @@ export async function updateSale(context: SaleContext, saleId: string, input: Up
         customerId: data.customerId ?? null,
         discount: totals.discount,
         dueAmount: totals.dueAmount,
+        extraDiscount: totals.extraDiscount,
         notes: data.notes ?? null,
         paidAmount: totals.paidAmount,
         paymentMethod: data.paymentMethod,
@@ -547,6 +549,7 @@ function calculateTotals(
   items: PreparedSaleItem[],
   discount: string,
   discountType: SaleDiscountType,
+  extraDiscount: string,
   tax: string,
   shipping: string,
   paidAmount: string
@@ -554,15 +557,18 @@ function calculateTotals(
   const subtotalCents = items.reduce((total, item) => total + moneyToCents(item.total), 0);
   // A percentage is applied to this subtotal, the server's own, and stored as the amount it came to.
   const discountCents = saleDiscountCents(subtotalCents, discount, discountType);
+  // Money on top, never past what the first discount left; both are stored as one discount.
+  const extraCents = saleExtraDiscountCents(subtotalCents, discountCents, extraDiscount);
   const taxCents = moneyToCents(tax);
   const shippingCents = moneyToCents(shipping);
-  const totalCents = Math.max(subtotalCents - discountCents + taxCents + shippingCents, 0);
+  const totalCents = Math.max(subtotalCents - discountCents - extraCents + taxCents + shippingCents, 0);
   const paidCents = Math.min(moneyToCents(paidAmount), totalCents);
   const dueCents = Math.max(totalCents - paidCents, 0);
 
   return {
-    discount: centsToMoney(discountCents),
+    discount: centsToMoney(discountCents + extraCents),
     dueAmount: centsToMoney(dueCents),
+    extraDiscount: centsToMoney(extraCents),
     paidAmount: centsToMoney(paidCents),
     paymentStatus: paymentStatusFromCents(totalCents, paidCents),
     shipping: centsToMoney(shippingCents),

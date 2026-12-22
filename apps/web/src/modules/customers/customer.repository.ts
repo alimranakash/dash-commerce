@@ -1,4 +1,5 @@
 import { prisma } from "@dash/db";
+import { COUNTER_ADDRESS_COUNTRY, COUNTER_ADDRESS_DISTRICT } from "./customer-address";
 
 export type CustomerPageQuery = {
   /** The id of the last customer on the previous page. */
@@ -100,11 +101,65 @@ export function listCustomerPhonesForStore(storeId: string) {
   });
 }
 
-export function createCustomerRecord(data: { name: string; phone: string; storeId: string }) {
+/**
+ * The customer and, when staff typed one, their address — one write, so there
+ * is never a customer saved without the address they were given or an address
+ * left without its customer.
+ */
+export function createCustomerRecord(data: {
+  address?: string | undefined;
+  name: string;
+  phone: string;
+  storeId: string;
+}) {
+  const { address, ...customer } = data;
+
   return prisma.customer.create({
-    data,
+    data: {
+      ...customer,
+      ...(address
+        ? {
+            addresses: {
+              create: {
+                addressLine1: address,
+                country: COUNTER_ADDRESS_COUNTRY,
+                district: COUNTER_ADDRESS_DISTRICT,
+                name: customer.name,
+                phone: customer.phone,
+                storeId: customer.storeId
+              }
+            }
+          }
+        : {})
+    },
     select: customerPickSelect
   });
+}
+
+/**
+ * Each customer's most recent address in this store — from checkout, an order
+ * or the counter — keyed by customer id. Limited to `customerIds` when given.
+ */
+export async function getLatestCustomerAddresses(storeId: string, customerIds?: string[]) {
+  const rows = await prisma.address.findMany({
+    where: {
+      customerId: customerIds ? { in: customerIds } : { not: null },
+      storeId
+    },
+    orderBy: { createdAt: "desc" },
+    distinct: ["customerId"],
+    select: {
+      addressLine1: true,
+      addressLine2: true,
+      area: true,
+      city: true,
+      customerId: true,
+      district: true,
+      postalCode: true
+    }
+  });
+
+  return new Map(rows.flatMap((row) => (row.customerId ? [[row.customerId, row] as const] : [])));
 }
 
 export async function getCustomerRecordsForStore(storeId: string) {
