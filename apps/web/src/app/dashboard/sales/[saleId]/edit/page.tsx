@@ -17,6 +17,7 @@ import {
   newSaleReturnHref,
   SALE_LOCKED_BY_RETURNS_MESSAGE
 } from "../../../../../modules/sales/sale-return";
+import { getSaleSmsOffer } from "../../../../../modules/sales/sale-sms.service";
 import { updateSaleFormAction } from "../../../../../modules/sales/sale.actions";
 import { getSaleByIdForStore } from "../../../../../modules/sales/sale.service";
 import { requireStore } from "../../../../../modules/stores/queries";
@@ -28,14 +29,15 @@ type EditSalePageProps = {
 export default async function EditSalePage({ params }: EditSalePageProps) {
   const store = await requireStore();
   const { saleId } = await params;
-  const [sale, products, variantsByProduct, taxonomyByProduct, customers, loyalty] =
+  const [sale, products, variantsByProduct, taxonomyByProduct, customers, loyalty, smsOffer] =
     await Promise.all([
       getSaleByIdForStore(store.organizationId, store.id, saleId),
       getProductsForStore(store.id),
       getStoreVariantOptions(store.id),
       getProductTaxonomyNamesByProduct(store.id),
       getCustomerRecordsForStore(store.id),
-      getLoyaltyCapability(store.id)
+      getLoyaltyCapability(store.id),
+      getSaleSmsOffer(store.id)
     ]);
 
   if (!sale) notFound();
@@ -121,6 +123,7 @@ export default async function EditSalePage({ params }: EditSalePageProps) {
             status: sale.status,
             tax: sale.tax.toString()
           }}
+          smsOffer={smsOffer.complete}
         />
       </section>
     </DashboardShell>

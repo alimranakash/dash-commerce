@@ -11,8 +11,8 @@
  */
 
 /* ---- Tailwind utilities ----------------------------------------------
-   488 overrides derived from 503 colour utilities
-   found across 1100 source files. */
+   489 overrides derived from 504 colour utilities
+   found across 1114 source files. */
 
 [data-theme="dark"] .divide-\[\#ececf5\] > :where(:not(:last-child)),
 [data-theme="dark"] .border-\[\#e6e6ee\],
@@ -441,6 +441,7 @@
 
 [data-theme="dark"] .bg-\[\#fafaff\],
 [data-theme="dark"] .bg-\[\#fbfaff\],
+[data-theme="dark"] .hover\:bg-\[\#fafaff\]:hover,
 [data-theme="dark"] .hover\:bg-\[\#fbfaff\]:hover {
   background-color: #20212a;
 }

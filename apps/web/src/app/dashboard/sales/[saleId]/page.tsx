@@ -15,6 +15,7 @@ import {
   returnedQuantities,
   SALE_LOCKED_BY_RETURNS_MESSAGE
 } from "../../../../modules/sales/sale-return";
+import { getSaleSmsOffer } from "../../../../modules/sales/sale-sms.service";
 import { recordSalePaymentFormAction } from "../../../../modules/sales/sale.actions";
 import { getSaleByIdForStore } from "../../../../modules/sales/sale.service";
 import { getStoreAccess } from "../../../../modules/stores/queries";
@@ -44,6 +45,10 @@ export default async function SaleDetailsPage({ params, searchParams }: SaleDeta
   const returnedByLine = returnedQuantities(liveReturns);
   const canReturn = sale.status === "COMPLETED" && hasReturnableUnits({ items: sale.items, liveReturns });
   const owed = Number(sale.dueAmount.toString()) > 0;
+  // Any completed sale that still owes takes a payment here: a locked one has no
+  // other way, and an unlocked one is spared reopening the whole sale for it.
+  const takesPayment = owed && (sale.status === "COMPLETED" || sale.status === "RETURNED");
+  const smsOffer = takesPayment ? (await getSaleSmsOffer(store.id)).payment : false;
 
   return (
     <DashboardShell storeSlug={store.slug}>
@@ -160,11 +165,11 @@ export default async function SaleDetailsPage({ params, searchParams }: SaleDeta
 
         <SaleReturnsPanel currency={store.currency} returns={sale.returns} />
 
-        {locked && owed ? (
+        {takesPayment ? (
           <section className="rounded-xl border border-[#ececf5] bg-white p-5 shadow-[0_8px_24px_rgba(62,54,114,0.04)]">
             <h2 className="m-0 text-base font-semibold">Take a payment</h2>
             <div className="mt-3">
-              <SalePaymentForm action={recordSalePaymentFormAction.bind(null, sale.id)} due={sale.dueAmount.toString()} dueLabel={formatMoney(sale.dueAmount.toString(), store.currency)} />
+              <SalePaymentForm action={recordSalePaymentFormAction.bind(null, sale.id)} due={sale.dueAmount.toString()} dueLabel={formatMoney(sale.dueAmount.toString(), store.currency)} smsOffer={smsOffer} />
             </div>
           </section>
         ) : null}

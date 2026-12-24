@@ -34,6 +34,8 @@ const EXPECTED_GUARDS: Record<string, GuardExpectation> = {
   "barcodes/barcode.actions.ts": "member",
   "billing/billing-features.actions.ts": "member",
   "billing/billing.actions.ts": "manager",
+  // An SMS automation spends the store's allowance on its own, every few days.
+  "campaigns/automation.actions.ts": "manager",
   "categories/category.actions.ts": "member",
   "courier/courier.actions.ts": "mixed",
   "demo-packs/manager.actions.ts": "manager",

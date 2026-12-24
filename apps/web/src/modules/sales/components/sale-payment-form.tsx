@@ -8,19 +8,22 @@ import type { SaleActionState } from "../sale.actions";
 const initialState: SaleActionState = { status: "idle" };
 
 /**
- * Takes a payment on a sale its returns have locked: the amount comes off
- * what is owed and is added to what was paid, and nothing else on the sale
- * changes.
+ * Takes a payment on a sale that still owes: the amount comes off what is owed
+ * and is added to what was paid, and nothing else on the sale changes — which
+ * is also why it is the one way to settle a sale its returns have locked.
  */
 export function SalePaymentForm({
   action,
   due,
-  dueLabel
+  dueLabel,
+  smsOffer = false
 }: {
   action: (state: SaleActionState, formData: FormData) => Promise<SaleActionState>;
   /** What is owed, as a plain amount — the most this can take. */
   due: string;
   dueLabel: string;
+  /** The store texts the customer a payment it takes — see `getSaleSmsOffer`. */
+  smsOffer?: boolean;
 }) {
   const [state, formAction, isPending] = useActionState(action, initialState);
   const { openUpgrade } = useUpgradePrompt();
@@ -53,6 +56,20 @@ export function SalePaymentForm({
           {isPending ? "Saving..." : "Record payment"}
         </Button>
       </div>
+      {smsOffer ? (
+        <>
+          <input name="paymentSmsShown" type="hidden" value="1" />
+          <label className="flex items-center gap-2 text-xs text-[#777985]">
+            <input
+              className="h-4 w-4 accent-[#7c3aed]"
+              defaultChecked
+              name="paymentSms"
+              type="checkbox"
+            />
+            Text the customer what was received and what is still due
+          </label>
+        </>
+      ) : null}
       {state.status === "error" && state.message && !state.lockedFeature ? (
         <p className="form-error">{state.message}</p>
       ) : null}

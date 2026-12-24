@@ -25,6 +25,7 @@ import {
   type SaleProductOption
 } from "../sale-scan";
 import type { SalePaymentMethod, SaleStatus, SaleType } from "../sale.schema";
+import { saleJustCompleted } from "../sale-sms";
 import { SaleCustomerPicker } from "./sale-customer-picker";
 import { SaleProductPicker } from "./sale-product-picker";
 import { SaleScanBox, type SaleScanOrigin } from "./sale-scan-box";
@@ -56,6 +57,8 @@ type SaleFormProps = {
   loyaltyLive: boolean;
   products: SaleProductOption[];
   sale?: SaleFormValue;
+  /** The store texts a receipt when a sale is completed — see `getSaleSmsOffer`. */
+  smsOffer?: boolean;
 };
 
 const initialState: SaleActionState = {
@@ -89,7 +92,7 @@ function emptyItem() {
  * following the cashier down a long cart (see `.sale-pos-layout`). Every field
  * posts under the same name it always has, so the action is untouched.
  */
-export function SaleForm({ action, cancelHref, currency, customers, loyaltyLive, products, sale }: SaleFormProps) {
+export function SaleForm({ action, cancelHref, currency, customers, loyaltyLive, products, sale, smsOffer = false }: SaleFormProps) {
   const [state, formAction, isPending] = useActionState(action, initialState);
   const { openUpgrade } = useUpgradePrompt();
 
@@ -493,6 +496,19 @@ export function SaleForm({ action, cancelHref, currency, customers, loyaltyLive,
                 </label>
               </FieldError>
               {STATUS_NOTES[status] ? <p className="m-0 -mt-2 text-[11px] leading-5 text-[#686a76]">{STATUS_NOTES[status]}</p> : null}
+              {/* Offered only on the save that completes the sale: an edit of a completed one texts nobody. */}
+              {smsOffer && saleJustCompleted(sale?.status ?? null, status) ? (
+                <>
+                  <input name="saleSmsShown" type="hidden" value="1" />
+                  <label className="flex items-start gap-2 text-[11px] leading-5 text-[#686a76]">
+                    <input className="mt-0.5 h-4 w-4 shrink-0 accent-[#7c3aed]" defaultChecked name="saleSms" type="checkbox" />
+                    <span>
+                      <span className="block text-xs font-semibold text-[#20212a]">Text the receipt to the customer</span>
+                      Total, paid and anything still due. Sent only to a customer with a mobile number.
+                    </span>
+                  </label>
+                </>
+              ) : null}
               {state.status === "error" && !state.lockedFeature ? <p className="form-error">{state.message}</p> : null}
               <Button className="primary action-button w-full" disabled={isPending} type="submit">
                 {isPending ? "Saving..." : SAVE_LABELS[status]}

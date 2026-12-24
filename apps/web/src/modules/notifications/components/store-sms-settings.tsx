@@ -1,7 +1,17 @@
 "use client";
 
 import { Button } from "@dash/ui";
-import { Loader2, MessageSquare, PenLine, ShieldCheck, TriangleAlert, Truck } from "lucide-react";
+import {
+  HandCoins,
+  Loader2,
+  MessageSquare,
+  PenLine,
+  ReceiptText,
+  ShieldCheck,
+  Store,
+  TriangleAlert,
+  Truck
+} from "lucide-react";
 import { useActionState, useEffect, useState, type ReactNode } from "react";
 import { useUpgradePrompt } from "../../billing/components/plan-upgrade-provider";
 import type { StoreMessagingState } from "../store-messaging.actions";
@@ -12,6 +22,8 @@ type StoreMessagingView = {
   orderConfirmEnabled: boolean;
   orderCustomEnabled: boolean;
   orderCustomMessage: string;
+  saleCompleteEnabled: boolean;
+  salePaymentEnabled: boolean;
   smsEnabled: boolean;
 };
 
@@ -20,6 +32,8 @@ type Usage = { limit: number | null; remaining: number | null; used: number };
 type Action = (state: StoreMessagingState, formData: FormData) => Promise<StoreMessagingState>;
 
 const initialState: StoreMessagingState = { status: "idle" };
+const SALE_SMS_EXAMPLE =
+  "Thank you for shopping at Worzen. SALE-000012: total BDT 1,500, paid BDT 1,000, due BDT 500.";
 const inputClass =
   "mt-2 h-11 w-full rounded-lg border border-[#e4e3ee] bg-white px-3.5 text-sm text-[#30313d] outline-none transition placeholder:text-[#a2a3b0] focus:border-[#8b5cf6] focus:ring-4 focus:ring-[#7c3aed]/10";
 const labelClass = "block text-sm font-semibold text-[#20212c]";
@@ -102,6 +116,27 @@ export function StoreSmsSettings({
               value={customMessage}
             />
           </Toggle>
+        </Card>
+
+        <Card
+          icon={<Store className="h-4 w-4" />}
+          note="Sales you ring up on the Sales page. Sent only when the sale names a customer with a mobile number, and the cashier can untick it on any one sale."
+          title="Counter sales"
+        >
+          <Toggle
+            defaultChecked={settings.saleCompleteEnabled}
+            hint={`When a sale is completed: the sale number, the total and what was paid, and what is still due if anything is. A customer who owes on other sales too is told their total due. For example: "${SALE_SMS_EXAMPLE}"`}
+            icon={<ReceiptText className="h-4 w-4" />}
+            label="Text the customer when a sale is completed"
+            name="saleCompleteEnabled"
+          />
+          <Toggle
+            defaultChecked={settings.salePaymentEnabled}
+            hint="When you take a payment on a sale that still owed, from the sale's page: how much was received and what is still due."
+            icon={<HandCoins className="h-4 w-4" />}
+            label="Text the customer when they pay off a due"
+            name="salePaymentEnabled"
+          />
         </Card>
 
         <div>

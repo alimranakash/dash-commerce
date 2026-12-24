@@ -15,7 +15,7 @@ const globalForPrisma = globalThis as unknown as {
   prismaSignature?: string;
 };
 
-const PRISMA_CLIENT_SIGNATURE = "dash-commerce-os-sale-extra-discount-v1";
+const PRISMA_CLIENT_SIGNATURE = "dash-commerce-os-sale-sms-v1";
 
 function createPrismaClient() {
   const connectionString = process.env.DATABASE_URL ?? "";

@@ -61,6 +61,8 @@ export async function saveStoreMessagingAction(
       orderConfirmEnabled: checked(formData, "orderConfirmEnabled"),
       orderCustomEnabled,
       orderCustomMessage: orderCustomMessage || null,
+      saleCompleteEnabled: checked(formData, "saleCompleteEnabled"),
+      salePaymentEnabled: checked(formData, "salePaymentEnabled"),
       smsEnabled: checked(formData, "smsEnabled")
     });
   } catch (error) {
@@ -74,6 +76,8 @@ export async function saveStoreMessagingAction(
   // storefront hostname is a rewrite onto it. Revalidating the clean
   // address would quietly revalidate nothing.
   revalidatePath(`/s/${store.slug}/checkout`);
+  // The sale form and a sale's payment box offer the text only while it is on.
+  revalidatePath("/dashboard/sales", "layout");
 
   return { message: "Your SMS settings are saved.", status: "success" };
 }

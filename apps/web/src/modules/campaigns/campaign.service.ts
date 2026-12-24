@@ -2,7 +2,7 @@ import { prisma, PrismaValues } from "@dash/db";
 import { checkCampaignAllowance } from "./campaign-delivery.service";
 import { findUnfillablePlaceholders } from "./campaign-message";
 import { compileAudienceRules } from "./audience.compiler";
-import { ALL_CUSTOMERS_RULES, audienceRulesSchema, type AudienceRules } from "./audience.schema";
+import { resolveCampaignRules, type AudienceRules } from "./audience.schema";
 import {
   createCampaignRecord,
   deleteCampaignRecord,
@@ -28,7 +28,8 @@ export {
   getCampaignCountsForStore,
   getCampaignRecipientCounts,
   getCampaignRecipients,
-  getCampaignsForStore
+  getCampaignsForStore,
+  resolveCampaignRules
 };
 export type { CampaignFilters };
 
@@ -269,26 +270,6 @@ export async function materialiseCampaignRecipients(
   });
 
   return { inserted, reach };
-}
-
-/** The rules a campaign should be evaluated against, whatever it stores them as. */
-export function resolveCampaignRules(campaign: {
-  audience: { rules: unknown } | null;
-  audienceSnapshot: unknown;
-}): AudienceRules {
-  // The snapshot wins when present: a running or finished campaign must answer
-  // with who it was addressed to, not with what the audience says today.
-  const source = campaign.audienceSnapshot ?? campaign.audience?.rules ?? null;
-
-  if (source === null) {
-    return ALL_CUSTOMERS_RULES;
-  }
-
-  const parsed = audienceRulesSchema.safeParse(source);
-
-  // Stored JSON that no longer parses means the rule format moved on. Falling
-  // back to "everyone" would silently widen a send, so this narrows instead.
-  return parsed.success ? parsed.data : [];
 }
 
 /** Per-message cost, and what the whole send would come to. */

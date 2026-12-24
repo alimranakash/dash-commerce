@@ -17,6 +17,12 @@ due does nothing, so erring towards calling it often is safe.
 someone opens the campaign page, which drives batches from the browser instead.
 The campaign detail page says so when `CRON_SECRET` is unset.
 
+**SMS automations depend on it entirely.** Marketing > SMS Automations (the due
+reminder among them) start each run from this same endpoint, just before it
+advances campaigns, and no page can start one instead. Without the timer they
+never send, and the Automations page says so whenever one is switched on. A run
+the server missed while it was down is skipped, not sent late.
+
 ## 1. Set the secret
 
 ```bash

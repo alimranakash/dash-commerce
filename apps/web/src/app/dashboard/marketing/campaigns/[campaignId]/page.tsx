@@ -60,6 +60,14 @@ export default async function CampaignDetailPage({ params }: CampaignPageProps) 
               Edit
             </Link>
           ) : null}
+          {campaign.automation ? (
+            <Link
+              className="text-sm text-[#6d3cf5] hover:underline"
+              href={`/dashboard/marketing/automations/${campaign.automation.id}`}
+            >
+              Automatic run of {campaign.automation.name}
+            </Link>
+          ) : null}
         </div>
 
         <div className="grid gap-5 lg:grid-cols-2">

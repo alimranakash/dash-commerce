@@ -11,7 +11,11 @@ export type MessageTemplateKey =
   | "campaign"
   | "order_confirmation"
   | "order_custom"
-  | "otp_code";
+  | "otp_code"
+  /** A counter sale's receipt, sent when the sale is completed. */
+  | "sale_complete"
+  /** A payment taken later on a sale that still owed. */
+  | "sale_payment";
 
 export type MessageDeliveryOutcome = {
   provider: string;

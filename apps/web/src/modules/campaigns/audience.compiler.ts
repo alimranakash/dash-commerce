@@ -1,6 +1,7 @@
 import { prisma } from "@dash/db";
 import type { Prisma } from "@dash/db";
 import type { AudienceRule, AudienceRules } from "./audience.schema";
+import { outstandingSaleWhere } from "./campaign-due";
 
 /**
  * Turns a saved rule set into a customer query.
@@ -70,6 +71,13 @@ async function compileRule(
     case "has_abandoned_cart":
       return { abandonedCarts: { some: { storeId } } };
 
+    case "has_due":
+      // Owing anything is one sale with a balance; owing at least N is the
+      // balances added up, which needs the same group-and-fold as min_spend.
+      return rule.minDue > 0
+        ? { id: { in: await customerIdsWithDue(storeId, rule.minDue) } }
+        : { sales: { some: outstandingSaleWhere(storeId) } };
+
     case "flag_status":
       return { flagStatus: rule.status };
   }
@@ -86,6 +94,24 @@ async function customerIdsWithOrderCount(storeId: string, minOrders: number) {
     having: {
       customerId: {
         _count: { gte: minOrders }
+      }
+    }
+  });
+
+  return groups.flatMap((group) => (group.customerId ? [group.customerId] : []));
+}
+
+async function customerIdsWithDue(storeId: string, minDue: number) {
+  const groups = await prisma.sale.groupBy({
+    by: ["customerId"],
+    where: {
+      ...outstandingSaleWhere(storeId),
+      customerId: { not: null }
+    },
+    _sum: { dueAmount: true },
+    having: {
+      dueAmount: {
+        _sum: { gte: minDue }
       }
     }
   });

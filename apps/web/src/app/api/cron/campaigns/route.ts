@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
+import { runDueAutomations } from "../../../../modules/campaigns/automation.service";
 import {
   recordSchedulerTick,
   runDueCampaigns
@@ -59,10 +60,21 @@ async function handle(request: NextRequest) {
   recordSchedulerTick();
 
   try {
+    // SMS automations first: a run that comes due turns into an ordinary
+    // SENDING campaign, which the campaign sweep below then starts sending on
+    // this same tick.
+    const automations = await runDueAutomations();
+
+    if (automations.started.length > 0 || automations.skipped > 0) {
+      console.info(
+        `[cron] automations: ${automations.started.length} runs started, ${automations.skipped} came due and sent nothing`
+      );
+    }
+
     const result = await runDueCampaigns({
       // Kept under `maxDuration` so a sweep returns a result rather than being
       // cut off mid-batch by the platform.
-      budgetMs: 45_000
+      budgetMs: 40_000
     });
 
     if (result.promoted.length > 0 || result.batches > 0) {
@@ -71,7 +83,7 @@ async function handle(request: NextRequest) {
       );
     }
 
-    return NextResponse.json({ ok: true, ...result });
+    return NextResponse.json({ automations, ok: true, ...result });
   } catch (error) {
     // Logged loudly and answered with a 500: a scheduler that silently returns
     // 200 while failing is one nobody notices has stopped working.

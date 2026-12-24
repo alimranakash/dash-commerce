@@ -30,6 +30,9 @@ export async function getCampaignsForStore(storeId: string, filters: CampaignFil
       audience: {
         select: { name: true }
       },
+      automation: {
+        select: { id: true, name: true }
+      },
       coupon: {
         select: { code: true }
       }
@@ -49,6 +52,9 @@ export async function getCampaignByIdForStore(storeId: string, campaignId: strin
     include: {
       audience: {
         select: { name: true, rules: true }
+      },
+      automation: {
+        select: { id: true, name: true }
       },
       coupon: {
         select: { code: true }

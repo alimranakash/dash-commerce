@@ -2,6 +2,13 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "@dash/db";
 import { getSmsAllowance } from "../billing/subscription-limits";
 import { sendSms } from "../notifications/notifications.service";
+import { resolveCampaignRules } from "./audience.schema";
+import {
+  campaignDueThresholdCents,
+  formatDueAmount,
+  moneyCents,
+  outstandingSaleWhere
+} from "./campaign-due";
 import { renderCampaignBody } from "./campaign-message";
 import { countSmsSegments } from "./campaign.schema";
 import { getCampaignRecipientCounts } from "./campaign.repository";
@@ -46,8 +53,9 @@ export async function runCampaignBatch(
   const campaign = await prisma.campaign.findUnique({
     where: { id: campaignId },
     include: {
+      audience: { select: { rules: true } },
       coupon: { select: { code: true } },
-      store: { select: { name: true } }
+      store: { select: { currency: true, name: true } }
     }
   });
 
@@ -86,9 +94,29 @@ export async function runCampaignBatch(
   let failed = 0;
   let skipped = 0;
 
+  // A due reminder re-reads what each recipient owes now, once per batch.
+  const dueThreshold = campaignDueThresholdCents(campaign.body, resolveCampaignRules(campaign));
+  const dues =
+    dueThreshold === null ? null : await getCustomerDueCents(campaign.storeId, claimed);
+
   for (const recipient of claimed) {
+    const dueCents = recipient.customerId ? (dues?.get(recipient.customerId) ?? 0) : 0;
+
+    if (dueThreshold !== null && dueCents < dueThreshold) {
+      // Paid since the list was built (or the customer is gone): a reminder for
+      // money no longer owed is the one message this send must never deliver.
+      skipped += 1;
+      await settle(recipient.id, "SKIPPED", {
+        errorMessage: recipient.customerId
+          ? "No longer owes enough to be reminded — not sent."
+          : "The customer no longer exists — not sent."
+      });
+      continue;
+    }
+
     const message = renderCampaignBody(campaign.body, {
       couponCode: campaign.coupon?.code ?? null,
+      dueAmount: dueThreshold === null ? null : formatDueAmount(dueCents, campaign.store.currency),
       name: recipient.name,
       storeName: campaign.store.name
     });
@@ -196,8 +224,41 @@ async function claimRecipients(campaignId: string, limit: number) {
 
   return prisma.campaignRecipient.findMany({
     where: { claimToken },
-    select: { id: true, name: true, recipient: true }
+    select: { customerId: true, id: true, name: true, recipient: true }
   });
+}
+
+/**
+ * What each of these recipients owes right now, in cents, summed over their
+ * outstanding sales. Scoped by the campaign's store on the sale itself, so a
+ * customer id can only ever be answered with this store's figures.
+ */
+async function getCustomerDueCents(
+  storeId: string,
+  recipients: Array<{ customerId: string | null }>
+) {
+  const customerIds = [
+    ...new Set(recipients.flatMap((recipient) => (recipient.customerId ? [recipient.customerId] : [])))
+  ];
+  const dues = new Map<string, number>();
+
+  if (customerIds.length === 0) {
+    return dues;
+  }
+
+  const groups = await prisma.sale.groupBy({
+    by: ["customerId"],
+    where: { ...outstandingSaleWhere(storeId), customerId: { in: customerIds } },
+    _sum: { dueAmount: true }
+  });
+
+  for (const group of groups) {
+    if (group.customerId) {
+      dues.set(group.customerId, moneyCents(group._sum.dueAmount));
+    }
+  }
+
+  return dues;
 }
 
 async function settle(

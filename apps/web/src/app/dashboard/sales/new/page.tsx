@@ -8,17 +8,19 @@ import { getProductsForStore } from "../../../../modules/products/product.servic
 import { SaleForm } from "../../../../modules/sales/components/sale-form";
 import { toSaleCustomerOption } from "../../../../modules/sales/sale-customer";
 import { toSaleProductOptions } from "../../../../modules/sales/sale-products";
+import { getSaleSmsOffer } from "../../../../modules/sales/sale-sms.service";
 import { createSaleFormAction } from "../../../../modules/sales/sale.actions";
 import { requireStore } from "../../../../modules/stores/queries";
 
 export default async function NewSalePage() {
   const store = await requireStore();
-  const [products, variantsByProduct, taxonomyByProduct, customers, loyalty] = await Promise.all([
+  const [products, variantsByProduct, taxonomyByProduct, customers, loyalty, smsOffer] = await Promise.all([
     getProductsForStore(store.id),
     getStoreVariantOptions(store.id),
     getProductTaxonomyNamesByProduct(store.id),
     getCustomerRecordsForStore(store.id),
-    getLoyaltyCapability(store.id)
+    getLoyaltyCapability(store.id),
+    getSaleSmsOffer(store.id)
   ]);
 
   return (
@@ -44,6 +46,7 @@ export default async function NewSalePage() {
           customers={customers.map((customer) => toSaleCustomerOption(store.id, customer))}
           loyaltyLive={loyalty.live}
           products={toSaleProductOptions(products, variantsByProduct, taxonomyByProduct)}
+          smsOffer={smsOffer.complete}
         />
       </section>
     </DashboardShell>

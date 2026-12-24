@@ -24,6 +24,7 @@ const ruleOptions: Array<{ label: string; value: RuleKind }> = [
   { label: "Spent at least N", value: "min_spend" },
   { label: "No order in the last N days", value: "inactive_days" },
   { label: "Abandoned a cart", value: "has_abandoned_cart" },
+  { label: "Owe money (has due)", value: "has_due" },
   { label: "Has a customer flag", value: "flag_status" }
 ];
 
@@ -37,6 +38,8 @@ function defaultRule(type: RuleKind): AudienceRule {
       return { minSpend: 1000, type };
     case "inactive_days":
       return { days: 90, type };
+    case "has_due":
+      return { minDue: 0, type };
     case "flag_status":
       return { status: "NORMAL", type };
     default:
@@ -219,6 +222,23 @@ function RuleParameter({
         suffix="days"
         value={rule.days}
       />
+    );
+  }
+
+  if (rule.type === "has_due") {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-2">
+        <span className="text-xs text-[#85869a]">of at least</span>
+        <NumberField
+          min={0}
+          onChange={(n) => onChange({ minDue: n, type: "has_due" })}
+          suffix={currency}
+          value={rule.minDue}
+        />
+        <span className="text-xs text-[#85869a]">
+          {rule.minDue > 0 ? "in total, on completed sales" : "0 means any amount still owed"}
+        </span>
+      </span>
     );
   }
 

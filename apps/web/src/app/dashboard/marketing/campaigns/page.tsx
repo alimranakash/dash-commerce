@@ -1,4 +1,4 @@
-import { Plus } from "lucide-react";
+import { HandCoins, Plus } from "lucide-react";
 import Link from "next/link";
 import { DashboardShell } from "../../../../components/dashboard/dashboard-shell";
 import { FeatureGate } from "../../../../modules/billing/components/feature-gate";
@@ -40,12 +40,20 @@ export default async function CampaignsPage({ searchParams }: CampaignsPageProps
           >
             <Plus aria-hidden="true" className="h-4 w-4" /> Create Campaign
           </Link>
+          {/* A one-off message to everyone who owes; repeating ones are SMS Automations. */}
+          <Link
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#e5e3f1] bg-white px-3.5 py-2.5 text-sm font-medium text-[#555762] hover:bg-[#f7f7fb]"
+            href="/dashboard/marketing/campaigns/new?preset=due"
+          >
+            <HandCoins aria-hidden="true" className="h-4 w-4" /> Send due reminder
+          </Link>
         </div>
 
         <section className="flex min-h-[520px] flex-col rounded-xl border border-[#ececf5] bg-white px-6 py-6 shadow-[0_8px_24px_rgba(62,54,114,0.04)]">
           <CampaignList
             campaigns={campaigns.map((campaign) => ({
               audienceName: campaign.audience?.name ?? null,
+              automation: campaign.automation,
               channel: campaign.channel,
               couponCode: campaign.coupon?.code ?? null,
               createdAt: campaign.createdAt,

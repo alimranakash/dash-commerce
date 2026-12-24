@@ -20,6 +20,8 @@ export type StoreMessagingView = {
   orderCustomEnabled: boolean;
   /** Empty rather than null, because this is what a form field is populated with. */
   orderCustomMessage: string;
+  saleCompleteEnabled: boolean;
+  salePaymentEnabled: boolean;
   smsEnabled: boolean;
 };
 
@@ -31,6 +33,8 @@ export async function getStoreMessagingView(storeId: string): Promise<StoreMessa
     orderConfirmEnabled: record?.orderConfirmEnabled ?? false,
     orderCustomEnabled: record?.orderCustomEnabled ?? false,
     orderCustomMessage: record?.orderCustomMessage ?? "",
+    saleCompleteEnabled: record?.saleCompleteEnabled ?? false,
+    salePaymentEnabled: record?.salePaymentEnabled ?? false,
     smsEnabled: record?.smsEnabled ?? false
   };
 }
@@ -42,6 +46,8 @@ export async function saveStoreMessagingSettings(
     orderConfirmEnabled: boolean;
     orderCustomEnabled: boolean;
     orderCustomMessage: string | null;
+    saleCompleteEnabled: boolean;
+    salePaymentEnabled: boolean;
     smsEnabled: boolean;
   }
 ) {
@@ -78,6 +84,35 @@ export async function isStoreOrderConfirmSmsEnabled(storeId: string) {
   });
 
   return Boolean(record?.smsEnabled && record.orderConfirmEnabled);
+}
+
+/**
+ * The counter-sale texts, each already under the master switch: off there
+ * means off here, whatever the seller left ticked below it.
+ */
+export async function getStoreSaleSmsSwitches(storeId: string) {
+  const record = await prisma.storeMessagingSetting.findUnique({
+    select: { saleCompleteEnabled: true, salePaymentEnabled: true, smsEnabled: true },
+    where: { storeId }
+  });
+
+  return {
+    complete: Boolean(record?.smsEnabled && record.saleCompleteEnabled),
+    payment: Boolean(record?.smsEnabled && record.salePaymentEnabled)
+  };
+}
+
+/**
+ * The master switch alone. SMS automations read it before every run: they send
+ * on their own with nobody watching, so "SMS is off" has to stop them.
+ */
+export async function isStoreSmsEnabled(storeId: string) {
+  const record = await prisma.storeMessagingSetting.findUnique({
+    select: { smsEnabled: true },
+    where: { storeId }
+  });
+
+  return Boolean(record?.smsEnabled);
 }
 
 export async function isStoreCheckoutOtpEnabled(storeId: string) {

@@ -21,6 +21,13 @@ export const audienceRuleSchema = z.discriminatedUnion("type", [
   /** Customers whose most recent order is older than N days — the win-back segment. */
   z.object({ days: z.number().int().min(1).max(3650), type: z.literal("inactive_days") }),
   z.object({ type: z.literal("has_abandoned_cart") }),
+  /**
+   * Customers who still owe on completed counter sales — the due reminder's
+   * segment. `minDue` 0 means "owes anything"; above it, the customer's dues
+   * added up across their sales must reach it. Re-checked when each message is
+   * sent, so someone who paid after the list was built is skipped.
+   */
+  z.object({ minDue: z.number().min(0).max(100_000_000), type: z.literal("has_due") }),
   // Mirrors `CustomerFlagStatus` in schema.prisma. Kept as an explicit list
   // rather than a loose string so a value the database does not have fails to
   // save instead of quietly matching nobody.
@@ -53,6 +60,30 @@ export type AudienceInput = z.infer<typeof audienceSchema>;
 /** Everyone. The default a campaign gets when no audience is chosen. */
 export const ALL_CUSTOMERS_RULES: AudienceRules = [{ type: "all" }];
 
+/**
+ * The rules a campaign should be evaluated against, whatever it stores them as.
+ * Pure, and here rather than in the service, so the sender can read a running
+ * campaign's rules without importing the service that imports the sender.
+ */
+export function resolveCampaignRules(campaign: {
+  audience: { rules: unknown } | null;
+  audienceSnapshot: unknown;
+}): AudienceRules {
+  // The snapshot wins when present: a running or finished campaign must answer
+  // with who it was addressed to, not with what the audience says today.
+  const source = campaign.audienceSnapshot ?? campaign.audience?.rules ?? null;
+
+  if (source === null) {
+    return ALL_CUSTOMERS_RULES;
+  }
+
+  const parsed = audienceRulesSchema.safeParse(source);
+
+  // Stored JSON that no longer parses means the rule format moved on. Falling
+  // back to "everyone" would silently widen a send, so this narrows instead.
+  return parsed.success ? parsed.data : [];
+}
+
 /** One-line summary of a rule set, for list rows and the send confirmation. */
 export function describeAudienceRules(rules: AudienceRules): string {
   if (rules.length === 1 && rules[0]?.type === "all") {
@@ -78,6 +109,8 @@ function describeRule(rule: AudienceRule): string {
       return `no order in ${rule.days} days`;
     case "has_abandoned_cart":
       return "abandoned a cart";
+    case "has_due":
+      return rule.minDue > 0 ? `owe ${rule.minDue} or more` : "owe money (due)";
     case "flag_status":
       return `flagged ${rule.status.toLowerCase()}`;
   }

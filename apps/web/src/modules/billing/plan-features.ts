@@ -389,10 +389,15 @@ export const PLAN_FEATURE_REGISTRY: Record<PlanFeatureKey, PlanFeatureDefinition
     label: "Server-Side Tracking",
     status: "available"
   },
+  /**
+   * Sending campaigns by SMS, and switching on SMS automations — messages that
+   * send themselves every 3 days, week or month, the due reminder among them.
+   * Drafting either is the `campaigns` workspace a tier below.
+   */
   sms_automation: {
-    description: "Automated transactional and campaign SMS.",
+    description: "Send SMS campaigns, and automations that repeat on their own — due reminders included.",
     label: "SMS Automation",
-    status: "planned"
+    status: "available"
   },
   /**
    * The store's own transactional SMS — which events text a customer, and the

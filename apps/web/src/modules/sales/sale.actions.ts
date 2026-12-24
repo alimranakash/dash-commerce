@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { ZodError } from "zod";
 import { PlanFeatureError, hasPlanFeature, requirePlanFeature } from "../billing/subscription-limits";
 import type { GatedResult, PlanFeatureKey } from "../billing/plan-features";
@@ -14,6 +15,8 @@ import { requireStore, requireStoreManager, StoreAccessError } from "../stores/q
 import { toSaleCustomerOption, type SaleCustomerOption } from "./sale-customer";
 import { receiptHref } from "./sale-receipt";
 import { SaleReturnError } from "./sale-return";
+import { cashierWantsSaleSms, saleJustCompleted } from "./sale-sms";
+import { sendSaleCompleteSms, sendSalePaymentSms } from "./sale-sms.service";
 import {
   createSale,
   deleteSale,
@@ -22,7 +25,7 @@ import {
   updateSale,
   voidSale
 } from "./sale.service";
-import type { CreateSaleInput } from "./sale.schema";
+import type { CreateSaleInput, SaleStatus } from "./sale.schema";
 
 export type SaleActionState = {
   lockedFeature?: PlanFeatureKey;
@@ -45,7 +48,7 @@ export async function createSaleFormAction(
   formData: FormData
 ): Promise<SaleActionState> {
   const store = await requireStore();
-  let sale: { id: string; status: string };
+  let sale: { id: string; status: SaleStatus };
 
   try {
     await requirePlanFeature(store.id, "sales");
@@ -56,6 +59,14 @@ export async function createSaleFormAction(
 
   revalidatePath("/dashboard/sales");
   revalidatePath("/dashboard/products");
+
+  // Only once the sale has committed, and after the response, so a slow SMS
+  // gateway never holds up the till. The sender itself never throws.
+  if (saleJustCompleted(null, sale.status) && cashierWantsSaleSms(formData, "saleSms")) {
+    const saleId = sale.id;
+
+    after(() => sendSaleCompleteSms(store, saleId));
+  }
 
   if (sale.status === "COMPLETED") {
     redirect(receiptHref(sale.id, { completed: true, print: wantsPrint(formData) }));
@@ -71,6 +82,7 @@ export async function updateSaleFormAction(
 ): Promise<SaleActionState> {
   const store = await requireStore();
   let status: string;
+  let completedNow: boolean;
 
   try {
     await requirePlanFeature(store.id, "sales");
@@ -85,6 +97,7 @@ export async function updateSaleFormAction(
     }
 
     status = sale.status;
+    completedNow = saleJustCompleted(sale.previousStatus, sale.status);
   } catch (error) {
     return saleErrorState(error);
   }
@@ -92,6 +105,11 @@ export async function updateSaleFormAction(
   revalidatePath("/dashboard/sales");
   revalidatePath(`/dashboard/sales/${saleId}`);
   revalidatePath("/dashboard/products");
+
+  // A draft completed now gets its receipt; an edit of a completed sale does not.
+  if (completedNow && cashierWantsSaleSms(formData, "saleSms")) {
+    after(() => sendSaleCompleteSms(store, saleId));
+  }
 
   if (status === "COMPLETED" && wantsPrint(formData)) {
     redirect(receiptHref(saleId, { print: true }));
@@ -158,8 +176,9 @@ export async function deleteSaleAction(saleId: string) {
 }
 
 /**
- * A payment taken on a sale its returns have locked, so a balance can still be
- * settled without reopening the sale. Ordinary counter work, like the sale.
+ * A payment taken on a sale that still owes, from the sale's page — the one way
+ * to settle a balance on a sale its returns have locked, and the way that texts
+ * the customer what came in. Ordinary counter work, like the sale.
  */
 export async function recordSalePaymentFormAction(
   saleId: string,
@@ -167,18 +186,24 @@ export async function recordSalePaymentFormAction(
   formData: FormData
 ): Promise<SaleActionState> {
   const store = await requireStore();
+  let amountCents: number;
 
   try {
     await requirePlanFeature(store.id, "sales");
-    await recordSalePayment(await contextFromStore(store), saleId, {
+    ({ amountCents } = await recordSalePayment(await contextFromStore(store), saleId, {
       amount: stringValue(formData.get("amount"))
-    });
+    }));
   } catch (error) {
     return saleErrorState(error);
   }
 
   revalidatePath("/dashboard/sales");
   revalidatePath(`/dashboard/sales/${saleId}`);
+
+  if (cashierWantsSaleSms(formData, "paymentSms")) {
+    after(() => sendSalePaymentSms(store, saleId, amountCents));
+  }
+
   redirect(`/dashboard/sales/${saleId}?paid=1`);
 }
 

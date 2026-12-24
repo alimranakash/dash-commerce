@@ -6,12 +6,18 @@
  * it can say has to be enumerable by reading one file.
  */
 
-export const CAMPAIGN_PLACEHOLDERS = ["coupon_code", "name", "store_name"] as const;
+export const CAMPAIGN_PLACEHOLDERS = ["coupon_code", "due_amount", "name", "store_name"] as const;
 
 export type CampaignPlaceholder = (typeof CAMPAIGN_PLACEHOLDERS)[number];
 
 export type CampaignRenderContext = {
   couponCode?: string | null;
+  /**
+   * What this recipient owes right now, already formatted ("BDT 1,250"). Looked
+   * up at send time, never copied onto the recipient row: a figure frozen when
+   * the list was built is wrong the moment the customer pays part of it.
+   */
+  dueAmount?: string | null;
   name?: string | null;
   storeName: string;
 };
@@ -30,6 +36,10 @@ export function renderCampaignBody(body: string, context: CampaignRenderContext)
     switch (rawKey) {
       case "coupon_code":
         return context.couponCode ?? match;
+      case "due_amount":
+        // The sender never gets here without a figure: a recipient with nothing
+        // owed is skipped before rendering (see `campaignDueThresholdCents`).
+        return context.dueAmount ?? match;
       case "name":
         // Falls back rather than leaving "Hi ," — a campaign should not look
         // broken because one customer was saved without a name.

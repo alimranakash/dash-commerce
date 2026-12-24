@@ -3,6 +3,8 @@ import Link from "next/link";
 
 export type CampaignListRow = {
   audienceName: string | null;
+  /** The SMS automation this campaign was one run of, if any. */
+  automation: { id: string; name: string } | null;
   channel: "EMAIL" | "SMS";
   couponCode: string | null;
   createdAt: Date;
@@ -83,10 +85,18 @@ export function CampaignList({ campaigns }: CampaignListProps) {
                       Coupon {campaign.couponCode}
                     </p>
                   ) : null}
+                  {campaign.automation ? (
+                    <Link
+                      className="mt-0.5 block w-fit text-xs text-[#85869a] hover:text-[#6d3cf5] hover:underline"
+                      href={`/dashboard/marketing/automations/${campaign.automation.id}`}
+                    >
+                      Automatic run of {campaign.automation.name}
+                    </Link>
+                  ) : null}
                 </td>
                 <td className="py-4 pr-4 text-[#30313d]">{campaign.channel}</td>
                 <td className="py-4 pr-4 text-[#30313d]">
-                  {campaign.audienceName ?? "Custom rules"}
+                  {campaign.audienceName ?? (campaign.automation ? "Automation rules" : "Custom rules")}
                 </td>
                 <td className="py-4 pr-4 text-[#30313d]">
                   {campaign.totalCount === 0

@@ -70,6 +70,8 @@ const NAV_FEATURE_BY_HREF: Record<string, PlanFeatureKey> = {
   // The campaign workspace, not the channel it eventually sends on — the
   // per-channel automation keys are a tier above and gate the send itself.
   "/dashboard/marketing/audiences": "audiences",
+  // Badged with what switching one on needs, not what drafting one needs.
+  "/dashboard/marketing/automations": "sms_automation",
   "/dashboard/marketing/bundles": "bundles",
   "/dashboard/marketing/campaigns": "campaigns",
   "/dashboard/marketing/campaigns/new": "campaigns",
@@ -289,6 +291,7 @@ const marketingLinks: Array<{ href: string; label: string }> = [
   { href: "/dashboard/marketing", label: "Overview" },
   { href: "/dashboard/marketing/campaigns", label: "Campaigns" },
   { href: "/dashboard/marketing/campaigns/new", label: "Create Campaign" },
+  { href: "/dashboard/marketing/automations", label: "SMS Automations" },
   { href: "/dashboard/marketing/audiences", label: "Audiences" },
   { href: "/dashboard/marketing/templates", label: "Templates" },
   { href: "/dashboard/coupons", label: "Coupons" },
@@ -342,6 +345,8 @@ const MANAGER_ONLY_HREFS: ReadonlySet<string> = new Set([
   // not something a member should be invited to start.
   "/dashboard/marketing/campaigns",
   "/dashboard/marketing/campaigns/new",
+  // An automation spends the allowance on its own, every few days.
+  "/dashboard/marketing/automations",
   "/dashboard/marketing/audiences",
   "/dashboard/marketing/templates",
   // The page itself refuses a member with a notice, so the sidebar does not

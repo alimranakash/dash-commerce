@@ -40,6 +40,8 @@
     "verify:sale-scanner": "tsx scripts/verify-sale-scanner.mts",
     "verify:sale-receipt": "tsx scripts/verify-sale-receipt.mts",
     "verify:sale-discount": "tsx scripts/verify-sale-discount.mts",
+    "verify:sms-automations": "tsx scripts/verify-sms-automations.mts",
+    "verify:sale-sms": "tsx scripts/verify-sale-sms.mts",
     "verify:daily-sales-report": "tsx scripts/verify-daily-sales-report.mts",
     "verify:dashboard-revenue": "tsx scripts/verify-dashboard-revenue.mts",
     "verify:customer-purchases": "tsx scripts/verify-customer-purchases.mts",

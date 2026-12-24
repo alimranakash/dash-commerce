@@ -626,6 +626,7 @@ model Store {
   campaigns                  Campaign[]
   campaignAudiences          CampaignAudience[]
   campaignTemplates          CampaignTemplate[]
+  smsAutomations             SmsAutomation[]
   blockedIps                 BlockedIp[]
   wishlistItems              WishlistItem[]
   notes                      StoreNote[]
@@ -698,6 +699,11 @@ model StoreMessagingSetting {
   /// until they write something, and a blank one sends nothing however the
   /// switch is set — an empty message must never leave as a bare template.
   orderCustomMessage  String?
+  /// Text a counter customer their receipt when a sale is completed: the total,
+  /// what they paid and what they still owe.
+  saleCompleteEnabled Boolean  @default(false)
+  /// Text the customer when a payment is taken on a sale that still owed.
+  salePaymentEnabled  Boolean  @default(false)
   store               Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
   createdAt           DateTime @default(now())
   updatedAt           DateTime @default(now()) @updatedAt
@@ -2708,6 +2714,7 @@ model Coupon {
   store                 Store              @relation(fields: [storeId], references: [id], onDelete: Cascade)
   redemptions           CouponRedemption[]
   campaigns             Campaign[]
+  smsAutomations        SmsAutomation[]
   createdAt             DateTime           @default(now())
   updatedAt             DateTime           @default(now()) @updatedAt
 
@@ -2939,6 +2946,7 @@ model CampaignAudience {
   countedAt   DateTime?
   store       Store      @relation(fields: [storeId], references: [id], onDelete: Cascade)
   campaigns   Campaign[]
+  automations SmsAutomation[]
   createdAt   DateTime   @default(now())
   updatedAt   DateTime   @default(now()) @updatedAt
 
@@ -2992,9 +3000,14 @@ model Campaign {
   totalCount       Int                 @default(0)
   sentCount        Int                 @default(0)
   failedCount      Int                 @default(0)
+  /// The SMS automation that started this campaign as one of its runs. Null for
+  /// a campaign a person wrote and sent. Kept when the automation is deleted
+  /// (SetNull): a run that went out is history either way.
+  automationId     String?
   store            Store               @relation(fields: [storeId], references: [id], onDelete: Cascade)
   audience         CampaignAudience?   @relation(fields: [audienceId], references: [id], onDelete: SetNull)
   coupon           Coupon?             @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  automation       SmsAutomation?      @relation(fields: [automationId], references: [id], onDelete: SetNull)
   recipients       CampaignRecipient[]
   createdAt        DateTime            @default(now())
   updatedAt        DateTime            @default(now()) @updatedAt
@@ -3003,6 +3016,60 @@ model Campaign {
   @@index([storeId, createdAt])
   /// The runner's sweep: campaigns due to start, oldest first.
   @@index([status, scheduledAt])
+  /// An automation's run history, newest first.
+  @@index([automationId, createdAt])
+}
+
+enum SmsAutomationFrequency {
+  EVERY_3_DAYS
+  WEEKLY
+  MONTHLY
+}
+
+/// A campaign that sends itself again on a timer: a message, who it goes to,
+/// and how often. The due reminder is the reason it exists: "everyone who still
+/// owes, every three days, until they pay".
+///
+/// It holds no recipients and sends nothing itself. Each run, the scheduler
+/// (`/api/cron/campaigns`) turns it into an ordinary `Campaign` with
+/// `automationId` set, which freezes who qualifies at that moment and goes out
+/// through the same batch runner, allowance check and opt-out as any other.
+///
+/// `startsAt` is the anchor: every run is it plus a whole number of periods, in
+/// the store's own timezone, so a monthly 10:00 reminder stays at 10:00 on the
+/// same day of the month instead of drifting. `nextRunAt` is the next of those
+/// still ahead and is only set while `enabled`; a run that was missed while the
+/// server was down is skipped, never sent late in a burst.
+model SmsAutomation {
+  id          String                 @id @default(cuid())
+  storeId     String
+  name        String
+  /// Off by default. Switching it on is what the `sms_automation` entitlement buys.
+  enabled     Boolean                @default(false)
+  /// Placeholders as written; filled per recipient when a run sends.
+  body        String
+  couponId    String?
+  /// A saved audience, followed as it changes. Mutually exclusive with `rules`.
+  audienceId  String?
+  /// Rules of its own, when no saved audience is used. With neither (a saved
+  /// audience that was later deleted) a run sends nothing rather than everyone.
+  rules       Json?
+  frequency   SmsAutomationFrequency @default(WEEKLY)
+  startsAt    DateTime
+  nextRunAt   DateTime?
+  lastRunAt   DateTime?
+  /// What the last run did, in one line: how many it started for, or why it sent nothing.
+  lastRunNote String?
+  store       Store                  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  audience    CampaignAudience?      @relation(fields: [audienceId], references: [id], onDelete: SetNull)
+  coupon      Coupon?                @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  campaigns   Campaign[]
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @default(now()) @updatedAt
+
+  @@index([storeId, createdAt])
+  /// The scheduler's sweep: switched-on automations whose next run has come.
+  @@index([enabled, nextRunAt])
 }
 
 /// One intended message, and what became of it.

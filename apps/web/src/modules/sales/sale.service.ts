@@ -215,7 +215,9 @@ export async function updateSale(context: SaleContext, saleId: string, input: Up
     await applySaleLoyaltyOptIn(tx, context.storeId, saleOptIn(context, sale.id, data), loyalty);
     await reconcileSaleLoyalty(tx, context.storeId, sale.id, loyalty);
 
-    return sale;
+    // What it was before this save, so the caller can tell a sale just completed
+    // (which texts the customer their receipt) from one only being corrected.
+    return { ...sale, previousStatus: existing.status };
   });
 }
 
@@ -394,7 +396,7 @@ export async function recordSalePayment(context: SaleContext, saleId: string, in
 
     await reconcileSaleLoyalty(tx, context.storeId, saleId, loyalty);
 
-    return { dueCents: remainingCents, paidCents };
+    return { amountCents, dueCents: remainingCents, paidCents };
   });
 }
 
