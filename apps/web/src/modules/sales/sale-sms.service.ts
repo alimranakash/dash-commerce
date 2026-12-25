@@ -5,10 +5,10 @@ import { normalizeBangladeshPhone } from "../courier/courier-phone";
 import { errorForLog } from "../notifications/notifications.redact";
 import { sendSms } from "../notifications/notifications.service";
 import {
-  getStoreSaleSmsName,
+  getStoreSaleCompleteMessage,
   getStoreSaleSmsSwitches
 } from "../notifications/store-messaging.service";
-import { saleCompleteSms, salePaymentSms } from "./sale-sms";
+import { salePaymentSms, saleReceiptSms } from "./sale-sms";
 
 /**
  * Texting a counter customer about their sale, after the sale has committed.
@@ -63,12 +63,14 @@ export async function sendSaleCompleteSms(store: SaleSmsStore, saleId: string) {
     }
 
     await sendSms({
-      message: saleCompleteSms({
+      message: saleReceiptSms({
         currency: store.currency,
         customerDueCents: recipient.customerDueCents,
+        customerName: sale.customer?.name ?? "",
         dueCents: moneyCents(sale.dueAmount),
+        message: await getStoreSaleCompleteMessage(store.id),
         paidCents: moneyCents(sale.paidAmount),
-        storeName: (await getStoreSaleSmsName(store.id)) ?? store.name,
+        storeName: store.name,
         totalCents: moneyCents(sale.total)
       }),
       storeId: store.id,
@@ -106,7 +108,7 @@ export async function sendSalePaymentSms(store: SaleSmsStore, saleId: string, am
         customerDueCents: recipient.customerDueCents,
         dueCents: moneyCents(sale.dueAmount),
         saleNumber: sale.saleNumber,
-        storeName: (await getStoreSaleSmsName(store.id)) ?? store.name
+        storeName: store.name
       }),
       storeId: store.id,
       template: "sale_payment",
@@ -120,7 +122,7 @@ export async function sendSalePaymentSms(store: SaleSmsStore, saleId: string, am
 function readSaleForSms(storeId: string, saleId: string) {
   return prisma.sale.findFirst({
     select: {
-      customer: { select: { phone: true } },
+      customer: { select: { name: true, phone: true } },
       customerId: true,
       dueAmount: true,
       paidAmount: true,

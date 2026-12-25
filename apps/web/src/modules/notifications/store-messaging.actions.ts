@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { normalizeBangladeshPhone } from "../courier/courier-phone";
 import type { PlanFeatureKey } from "../billing/plan-features";
 import { PlanFeatureError, requirePlanFeature } from "../billing/subscription-limits";
-import { SALE_SMS_STORE_NAME_MAX } from "../sales/sale-sms";
+import { SALE_SMS_MESSAGE_MAX } from "../sales/sale-sms";
 import { requireStore } from "../stores/queries";
 import { isNotificationError } from "./notifications-errors";
 import { errorForLog } from "./notifications.redact";
@@ -56,11 +56,12 @@ export async function saveStoreMessagingAction(
     };
   }
 
-  const saleSmsName = value(formData, "saleSmsName");
+  // A textarea posts CRLF, and each line break would count and be sent as two.
+  const saleCompleteMessage = value(formData, "saleCompleteMessage").replace(/\r\n?/g, "\n");
 
-  if (saleSmsName.length > SALE_SMS_STORE_NAME_MAX) {
+  if (saleCompleteMessage.length > SALE_SMS_MESSAGE_MAX) {
     return {
-      message: `The shop name in sale messages can be up to ${SALE_SMS_STORE_NAME_MAX} characters.`,
+      message: `Your sale message is ${saleCompleteMessage.length} characters. Keep it to ${SALE_SMS_MESSAGE_MAX} or fewer.`,
       status: "error"
     };
   }
@@ -72,8 +73,8 @@ export async function saveStoreMessagingAction(
       orderCustomEnabled,
       orderCustomMessage: orderCustomMessage || null,
       saleCompleteEnabled: checked(formData, "saleCompleteEnabled"),
+      saleCompleteMessage: saleCompleteMessage || null,
       salePaymentEnabled: checked(formData, "salePaymentEnabled"),
-      saleSmsName: saleSmsName || null,
       smsEnabled: checked(formData, "smsEnabled")
     });
   } catch (error) {

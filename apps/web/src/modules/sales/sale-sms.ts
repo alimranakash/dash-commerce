@@ -115,6 +115,80 @@ export function saleCompleteSms(input: {
   );
 }
 
+/** The longest receipt a seller may write, before its placeholders are filled. */
+export const SALE_SMS_MESSAGE_MAX = 320;
+
+export const SALE_SMS_PLACEHOLDERS = [
+  "{name}",
+  "{store}",
+  "{total}",
+  "{paid}",
+  "{due}",
+  "{total_due}"
+] as const;
+
+/** The built-in receipt written with placeholders, for a seller to start from. */
+export const SALE_SMS_STARTER = [
+  "{store}-এ কেনাকাটার জন্য ধন্যবাদ! ❤",
+  "",
+  "মোট বিল: {total}",
+  "জমা: {paid}",
+  "বকেয়া: {due}",
+  "",
+  "আপনার আস্থার জন্য কৃতজ্ঞ।"
+].join("\n");
+
+/**
+ * The seller's own receipt, or the built-in one when they have written none.
+ *
+ * A line whose only placeholder is an amount that does not apply — a due on a
+ * sale paid in full, a payment on one with nothing paid, a total due when no
+ * other sale owes — is left out, so one message serves both kinds of sale and
+ * nobody is texted "Due: 0". A message that would be left with nothing keeps
+ * its lines.
+ *
+ * Amounts follow the message's own language, so an English one is not turned
+ * into a dearer Unicode message by a Bangla figure. Placeholders are filled in
+ * one pass: a customer whose name contains one is texted it as written.
+ */
+export function saleReceiptSms(
+  input: Parameters<typeof saleCompleteSms>[0] & { customerName: string; message: string | null }
+) {
+  const template = input.message?.replace(/\r\n?/g, "\n").trim();
+
+  if (!template) {
+    return saleCompleteSms(input);
+  }
+
+  const money = /[\u0980-\u09ff]/.test(template) ? banglaMoney : formatDueAmount;
+  const values: Record<string, string> = {
+    due: money(Math.max(input.dueCents, 0), input.currency),
+    name: input.customerName.replace(/\s+/g, " ").trim(),
+    paid: money(input.paidCents, input.currency),
+    store: input.storeName.replace(/\s+/g, " ").trim(),
+    total: money(input.totalCents, input.currency),
+    total_due: money(Math.max(input.customerDueCents, 0), input.currency)
+  };
+  const notApplicable: Record<string, boolean> = {
+    due: input.dueCents <= 0,
+    paid: input.paidCents <= 0,
+    total_due: !owesOnOtherSales(input.customerDueCents, input.dueCents)
+  };
+  const placeholder = /\{(name|store|total_due|total|paid|due)\}/gi;
+  const lines = template.split("\n");
+  const kept = lines.filter((line) => {
+    const keys = [...line.matchAll(placeholder)].map((match) => match[1]!.toLowerCase());
+
+    return keys.length !== 1 || !notApplicable[keys[0]!];
+  });
+
+  return (kept.some((line) => line.trim()) ? kept : lines)
+    .join("\n")
+    .replace(placeholder, (token, key: string) => values[key.toLowerCase()] ?? token)
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 /** A payment taken on a sale that still owed: what came in, and what is left. */
 export function salePaymentSms(input: {
   amountCents: number;

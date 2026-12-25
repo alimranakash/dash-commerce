@@ -704,8 +704,11 @@ model StoreMessagingSetting {
   saleCompleteEnabled Boolean  @default(false)
   /// Text the customer when a payment is taken on a sale that still owed.
   salePaymentEnabled  Boolean  @default(false)
-  /// The shop's name as those two texts say it, for a seller whose customers
-  /// know the counter by another name. Null means the store's own name.
+  /// The seller's own receipt, with its placeholders filled in at send time.
+  /// Null sends the built-in Bangla one.
+  saleCompleteMessage String?
+  /// No longer read or written: `saleCompleteMessage` replaced it. The column
+  /// stays because dropping one that holds data stops an unattended `db push`.
   saleSmsName         String?
   store               Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
   createdAt           DateTime @default(now())

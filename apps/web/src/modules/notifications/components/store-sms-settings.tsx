@@ -13,7 +13,12 @@ import {
   Truck
 } from "lucide-react";
 import { useActionState, useEffect, useState, type ReactNode } from "react";
-import { SALE_SMS_STORE_NAME_MAX, saleCompleteSms } from "../../sales/sale-sms";
+import {
+  SALE_SMS_MESSAGE_MAX,
+  SALE_SMS_PLACEHOLDERS,
+  SALE_SMS_STARTER,
+  saleReceiptSms
+} from "../../sales/sale-sms";
 import { useUpgradePrompt } from "../../billing/components/plan-upgrade-provider";
 import type { StoreMessagingState } from "../store-messaging.actions";
 import { CUSTOM_ORDER_SMS_MAX_LENGTH, CUSTOM_ORDER_SMS_PLACEHOLDERS } from "../templates";
@@ -24,8 +29,8 @@ type StoreMessagingView = {
   orderCustomEnabled: boolean;
   orderCustomMessage: string;
   saleCompleteEnabled: boolean;
+  saleCompleteMessage: string;
   salePaymentEnabled: boolean;
-  saleSmsName: string;
   smsEnabled: boolean;
 };
 
@@ -35,15 +40,17 @@ type Action = (state: StoreMessagingState, formData: FormData) => Promise<StoreM
 
 const initialState: StoreMessagingState = { status: "idle" };
 // Built by the sender's own function, so the page cannot show an old wording.
-const saleSmsExample = (storeName: string) =>
-  saleCompleteSms({
+const saleSmsPreview = (message: string, storeName: string) =>
+  saleReceiptSms({
     currency: "BDT",
     customerDueCents: 50_000,
+    customerName: "Rahim",
     dueCents: 50_000,
+    message,
     paidCents: 100_000,
     storeName,
     totalCents: 150_000
-  }).replace(/\n+/g, " ");
+  });
 const inputClass =
   "mt-2 h-11 w-full rounded-lg border border-[#e4e3ee] bg-white px-3.5 text-sm text-[#30313d] outline-none transition placeholder:text-[#a2a3b0] focus:border-[#8b5cf6] focus:ring-4 focus:ring-[#7c3aed]/10";
 const labelClass = "block text-sm font-semibold text-[#20212c]";
@@ -67,7 +74,8 @@ export function StoreSmsSettings({
   const { openUpgrade } = useUpgradePrompt();
   const [customEnabled, setCustomEnabled] = useState(settings.orderCustomEnabled);
   const [customMessage, setCustomMessage] = useState(settings.orderCustomMessage);
-  const [saleSmsName, setSaleSmsName] = useState(settings.saleSmsName);
+  const [saleCompleteEnabled, setSaleCompleteEnabled] = useState(settings.saleCompleteEnabled);
+  const [saleMessage, setSaleMessage] = useState(settings.saleCompleteMessage);
   const outOfAllowance = usage.remaining !== null && usage.remaining <= 0;
 
   // Switching SMS on without the plan for it opens the shared upgrade dialog.
@@ -138,11 +146,19 @@ export function StoreSmsSettings({
         >
           <Toggle
             defaultChecked={settings.saleCompleteEnabled}
-            hint={`A Bangla receipt when a sale is completed: the total and what was paid, and what is still due if anything is. A customer who owes on other sales too is told their total due. Bangla text is longer to send, so the gateway usually bills it as two SMS. For example: "${saleSmsExample(saleSmsName.trim() || storeName)}"`}
+            hint="A receipt when a sale is completed. Write your own below, or leave it empty to send ours in Bangla: the total, what was paid, and what is still due if anything is."
             icon={<ReceiptText className="h-4 w-4" />}
             label="Text the customer when a sale is completed"
             name="saleCompleteEnabled"
-          />
+            onCheckedChange={setSaleCompleteEnabled}
+          >
+            <SaleMessageField
+              hidden={!saleCompleteEnabled}
+              onChange={setSaleMessage}
+              storeName={storeName}
+              value={saleMessage}
+            />
+          </Toggle>
           <Toggle
             defaultChecked={settings.salePaymentEnabled}
             hint="When you take a payment on a sale that still owed, from the sale's page: how much was received and what is still due."
@@ -150,21 +166,6 @@ export function StoreSmsSettings({
             label="Text the customer when they pay off a due"
             name="salePaymentEnabled"
           />
-          <label className={labelClass}>
-            Shop name in these messages
-            <input
-              className={inputClass}
-              maxLength={SALE_SMS_STORE_NAME_MAX}
-              name="saleSmsName"
-              onChange={(event) => setSaleSmsName(event.target.value)}
-              placeholder={storeName}
-              value={saleSmsName}
-            />
-            <span className="mt-1 block text-xs font-normal leading-5 text-[#74758a]">
-              Leave it empty to use your store&apos;s name. Changing it here does not rename your
-              store.
-            </span>
-          </label>
         </Card>
 
         <div>
@@ -384,6 +385,65 @@ function CustomMessageField({
         {hasNonAscii(value)
           ? " Bangla letters fit 70 characters in a message instead of 160, so the same words cost more to send."
           : ""}
+      </p>
+    </div>
+  );
+}
+
+/** The seller's own sale receipt. Empty means the built-in one, shown as it will arrive. */
+function SaleMessageField({
+  hidden,
+  onChange,
+  storeName,
+  value
+}: {
+  hidden: boolean;
+  onChange: (value: string) => void;
+  storeName: string;
+  value: string;
+}) {
+  const preview = saleSmsPreview(value, storeName);
+  const segments = countSmsSegments(preview);
+  const overLimit = value.length > SALE_SMS_MESSAGE_MAX;
+
+  return (
+    <div className={hidden ? "hidden" : "mt-3 border-t border-[#eeecf7] pt-3"}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label className={labelClass} htmlFor="saleCompleteMessage">
+          What it should say
+        </label>
+        <button
+          className="text-xs font-semibold text-[#7c3aed] hover:underline"
+          onClick={() => onChange(value ? "" : SALE_SMS_STARTER)}
+          type="button"
+        >
+          {value ? "Go back to the default" : "Edit the default message"}
+        </button>
+      </div>
+      <textarea
+        className={textareaClass}
+        id="saleCompleteMessage"
+        name="saleCompleteMessage"
+        onChange={(event) => onChange(event.target.value)}
+        placeholder="Leave empty to send the default message"
+        rows={7}
+        value={value}
+      />
+      <p className="m-0 mt-2 text-xs leading-5 text-[#74758a]">
+        Type {SALE_SMS_PLACEHOLDERS.join(", ")} and each is filled in from the sale: {"{name}"} is
+        the customer, {"{store}"} your shop, {"{total_due}"} what they owe on all their sales. Put
+        {" {paid}"}, {"{due}"} and {"{total_due}"} on lines of their own, and a line is left out
+        when it does not apply.
+      </p>
+      <p
+        className={`m-0 mt-1 text-xs leading-5 ${overLimit ? "text-[#a43b4d]" : "text-[#74758a]"}`}
+      >
+        {value.length} of {SALE_SMS_MESSAGE_MAX} characters. The example below is billed as about{" "}
+        {segments} SMS.
+      </p>
+      <p className="m-0 mt-3 text-xs font-semibold text-[#74758a]">Your customer gets</p>
+      <p className="m-0 mt-1 whitespace-pre-line rounded-lg border border-[#e4e3ee] bg-white p-3 text-sm leading-6 text-[#30313d]">
+        {preview}
       </p>
     </div>
   );

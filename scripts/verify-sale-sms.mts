@@ -26,10 +26,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   SALE_SMS_BANGLA_MAX,
+  SALE_SMS_STARTER,
   cashierWantsSaleSms,
   saleCompleteSms,
   saleJustCompleted,
   salePaymentSms,
+  saleReceiptSms,
   saleSmsStoreName
 } from "../apps/web/src/modules/sales/sale-sms";
 import type { SaleStatus } from "../apps/web/src/modules/sales/sale.schema";
@@ -128,13 +130,74 @@ console.log("\nReceipt wording");
   check(
     "no sale number is in the receipt, and none is handed to it",
     !read("apps/web/src/modules/sales/sale-sms.service.ts")
-      .split("saleCompleteSms({")[1]!
+      .split("saleReceiptSms({")[1]!
       .split("storeId:")[0]!
       .includes("saleNumber")
   );
   check(
     "every character is one UTF-16 unit, which older phones and gateways can show",
     [...older].length === older.length
+  );
+}
+
+console.log("\nThe seller's own receipt");
+{
+  const base = {
+    currency: "BDT",
+    customerDueCents: 50_000,
+    customerName: " Rahim  Uddin ",
+    dueCents: 50_000,
+    message: null as string | null,
+    paidCents: 100_000,
+    storeName: "Worzen Men",
+    totalCents: 150_000
+  };
+  const settled = { customerDueCents: 0, dueCents: 0, paidCents: 150_000 };
+  const own = (input: Partial<typeof base>) => saleReceiptSms({ ...base, ...input });
+
+  check(
+    "nothing written, or only spaces, sends the built-in receipt",
+    own({}) === saleCompleteSms(base) && own({ message: " \r\n " }) === saleCompleteSms(base)
+  );
+  check(
+    "the starter text says exactly what the built-in receipt does",
+    own({ message: SALE_SMS_STARTER }) === saleCompleteSms(base),
+    own({ message: SALE_SMS_STARTER })
+  );
+  const named = own({
+    message: "প্রিয় {Name}, {store}-এ ধন্যবাদ!\r\nমোট: {total}\r\nবাকি: {due}"
+  });
+  check(
+    "the customer, the shop and the amounts are filled in",
+    named === "প্রিয় Rahim Uddin, Worzen Men-এ ধন্যবাদ!\nমোট: ১,৫০০ টাকা\nবাকি: ৫০০ টাকা",
+    named
+  );
+  const noDue = own({ ...settled, message: "Hi {name}\nTotal {total}\n\nDue {due}\n\nThanks" });
+  check(
+    "a due line is left out when nothing is due, and leaves no gap",
+    noDue === "Hi Rahim Uddin\nTotal BDT 1,500\n\nThanks",
+    noDue
+  );
+  const unpaid = own({ dueCents: 150_000, message: "Total {total}\nPaid {paid}", paidCents: 0 });
+  check("a paid line is left out when nothing was paid", unpaid === "Total BDT 1,500", unpaid);
+  const everywhere = "Due {due}\nAll dues {total_due}";
+  check(
+    "a total due line is kept only when other sales owe too",
+    own({ message: everywhere }) === "Due BDT 500" &&
+      own({ customerDueCents: 125_000, message: everywhere }) === "Due BDT 500\nAll dues BDT 1,250"
+  );
+  check(
+    "an amount sharing its line is printed even at zero, and a message is never emptied",
+    own({ ...settled, message: "Total {total}, due {due}" }) === "Total BDT 1,500, due BDT 0" &&
+      own({ ...settled, message: "Due {due}" }) === "Due BDT 0"
+  );
+  check(
+    "an English message stays ASCII",
+    isAscii(own({ message: "Hi {name}, thanks from {store}. Total {total}, paid {paid}." }))
+  );
+  check(
+    "a placeholder inside a customer's name is not filled in, nor an unknown one",
+    own({ customerName: "{total}", message: "Hi {name} {order}" }) === "Hi {total} {order}"
   );
 }
 
@@ -337,14 +400,14 @@ console.log("\nWiring");
   );
 
   check(
-    "the shop name in sale texts is the seller's own, is optional and never renames the store",
-    /saleSmsName\s+String\?/.test(settingBody) &&
-      settingsForm.includes('name="saleSmsName"') &&
-      settingsAction.includes("saleSmsName.length > SALE_SMS_STORE_NAME_MAX") &&
-      settingsAction.includes("saleSmsName: saleSmsName || null") &&
-      read("apps/web/src/modules/sales/sale-sms.service.ts").split(
-        "(await getStoreSaleSmsName(store.id)) ?? store.name"
-      ).length === 3
+    "the seller's own receipt is optional, capped, saved without CRLF and read by the sender",
+    /saleCompleteMessage\s+String\?/.test(settingBody) &&
+      settingsForm.includes('name="saleCompleteMessage"') &&
+      settingsAction.includes("saleCompleteMessage.length > SALE_SMS_MESSAGE_MAX") &&
+      settingsAction.includes("saleCompleteMessage: saleCompleteMessage || null") &&
+      read("apps/web/src/modules/sales/sale-sms.service.ts").includes(
+        "message: await getStoreSaleCompleteMessage(store.id)"
+      )
   );
 
   const types = read("apps/web/src/modules/notifications/notifications.types.ts");

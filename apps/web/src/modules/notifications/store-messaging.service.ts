@@ -21,9 +21,9 @@ export type StoreMessagingView = {
   /** Empty rather than null, because this is what a form field is populated with. */
   orderCustomMessage: string;
   saleCompleteEnabled: boolean;
+  /** Empty when the built-in receipt is sent. */
+  saleCompleteMessage: string;
   salePaymentEnabled: boolean;
-  /** Empty when the sale texts use the store's own name. */
-  saleSmsName: string;
   smsEnabled: boolean;
 };
 
@@ -36,8 +36,8 @@ export async function getStoreMessagingView(storeId: string): Promise<StoreMessa
     orderCustomEnabled: record?.orderCustomEnabled ?? false,
     orderCustomMessage: record?.orderCustomMessage ?? "",
     saleCompleteEnabled: record?.saleCompleteEnabled ?? false,
+    saleCompleteMessage: record?.saleCompleteMessage ?? "",
     salePaymentEnabled: record?.salePaymentEnabled ?? false,
-    saleSmsName: record?.saleSmsName ?? "",
     smsEnabled: record?.smsEnabled ?? false
   };
 }
@@ -50,8 +50,8 @@ export async function saveStoreMessagingSettings(
     orderCustomEnabled: boolean;
     orderCustomMessage: string | null;
     saleCompleteEnabled: boolean;
+    saleCompleteMessage: string | null;
     salePaymentEnabled: boolean;
-    saleSmsName: string | null;
     smsEnabled: boolean;
   }
 ) {
@@ -106,14 +106,14 @@ export async function getStoreSaleSmsSwitches(storeId: string) {
   };
 }
 
-/** The name the seller gave their sale texts, or null for the store's own. */
-export async function getStoreSaleSmsName(storeId: string) {
+/** The seller's own sale receipt, or null for the built-in one. */
+export async function getStoreSaleCompleteMessage(storeId: string) {
   const record = await prisma.storeMessagingSetting.findUnique({
-    select: { saleSmsName: true },
+    select: { saleCompleteMessage: true },
     where: { storeId }
   });
 
-  return record?.saleSmsName?.trim() || null;
+  return record?.saleCompleteMessage?.trim() || null;
 }
 
 /**
