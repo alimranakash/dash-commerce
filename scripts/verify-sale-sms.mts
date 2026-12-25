@@ -8,8 +8,9 @@
  *
  * Covers:
  * - the wording: total and "paid in full", or paid and due; the customer's total
- *   due only when other sales owe too; plain ASCII and one 160-character message
- *   even with a long store name and big amounts;
+ *   due only when other sales owe too; the receipt in Bangla, with no sale
+ *   number and within two Unicode parts; the payment note plain ASCII and one
+ *   160-character message, even with a long store name and big amounts;
  * - when a sale counts as "just completed": a new completed sale and a draft
  *   completed later do, an edit of a completed or returned sale does not;
  * - the cashier's box: unticked means no, a form without the box leaves it to
@@ -24,6 +25,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  SALE_SMS_BANGLA_MAX,
   cashierWantsSaleSms,
   saleCompleteSms,
   saleJustCompleted,
@@ -50,99 +52,89 @@ const isAscii = (text: string) => [...text].every((char) => char.charCodeAt(0) <
 
 console.log("\nReceipt wording");
 {
-  const paid = saleCompleteSms({
-    currency: "BDT",
-    customerDueCents: 0,
-    dueCents: 0,
-    paidCents: 150_000,
-    saleNumber: "SALE-000012",
-    storeName: "Worzen",
-    totalCents: 150_000
-  });
+  const receipt = (input: Partial<Parameters<typeof saleCompleteSms>[0]>) =>
+    saleCompleteSms({
+      currency: "BDT",
+      customerDueCents: 0,
+      dueCents: 0,
+      paidCents: 150_000,
+      storeName: "WORZEN MEN",
+      totalCents: 150_000,
+      ...input
+    });
+  const thanks = "WORZEN MEN-এ কেনাকাটার জন্য ধন্যবাদ! ❤";
+  const closing = "আপনার আস্থার জন্য কৃতজ্ঞ।";
+
+  const paid = receipt({});
   check(
     "a sale paid in full says so and names no due",
-    paid === "Thank you for shopping at Worzen. SALE-000012: total BDT 1,500, paid in full.",
+    paid === `${thanks}\n\nমোট বিল: ১,৫০০ টাকা\nসম্পূর্ণ পরিশোধিত\n\n${closing}`,
     paid
   );
 
-  const owing = saleCompleteSms({
-    currency: "BDT",
-    customerDueCents: 50_000,
-    dueCents: 50_000,
-    paidCents: 100_000,
-    saleNumber: "SALE-000012",
-    storeName: "Worzen",
-    totalCents: 150_000
-  });
+  const owing = receipt({ customerDueCents: 50_000, dueCents: 50_000, paidCents: 100_000 });
   check(
     "a part-paid sale names the total, what was paid and what is due",
-    owing ===
-      "Thank you for shopping at Worzen. SALE-000012: total BDT 1,500, paid BDT 1,000, due BDT 500.",
+    owing === `${thanks}\n\nমোট বিল: ১,৫০০ টাকা\nজমা: ১,০০০ টাকা\nবকেয়া: ৫০০ টাকা\n\n${closing}`,
+    owing
+  );
+  check(
+    `…in two Unicode parts (${owing.length} characters)`,
+    owing.length <= SALE_SMS_BANGLA_MAX,
     owing
   );
   check(
     "…and does not repeat the due as a total when nothing else is owed",
-    !owing.includes("total due")
+    !owing.includes("সর্বমোট")
   );
 
-  const unpaid = saleCompleteSms({
-    currency: "BDT",
-    customerDueCents: 150_000,
-    dueCents: 150_000,
-    paidCents: 0,
-    saleNumber: "SALE-000013",
-    storeName: "Worzen",
-    totalCents: 150_000
-  });
+  const unpaid = receipt({ customerDueCents: 150_000, dueCents: 150_000, paidCents: 0 });
   check(
-    "a sale with nothing paid names the due without a 'paid BDT 0'",
-    unpaid === "Thank you for shopping at Worzen. SALE-000013: total BDT 1,500, due BDT 1,500.",
+    "a sale with nothing paid names the due without a zero payment",
+    unpaid.includes("বকেয়া: ১,৫০০ টাকা") && !unpaid.includes("জমা"),
     unpaid
   );
 
-  const older = saleCompleteSms({
-    currency: "BDT",
-    customerDueCents: 125_000,
-    dueCents: 50_000,
-    paidCents: 100_000,
-    saleNumber: "SALE-000014",
-    storeName: "Worzen",
-    totalCents: 150_000
-  });
+  const older = receipt({ customerDueCents: 125_000, dueCents: 50_000, paidCents: 100_000 });
   check(
     "a customer who owes on other sales too is told their total due",
-    older.endsWith("due BDT 500. Your total due: BDT 1,250."),
+    older.includes("\nবকেয়া: ৫০০ টাকা\nসর্বমোট বকেয়া: ১,২৫০ টাকা"),
     older
   );
 
-  const paidButOwesElsewhere = saleCompleteSms({
-    currency: "BDT",
-    customerDueCents: 75_000,
-    dueCents: 0,
-    paidCents: 150_000,
-    saleNumber: "SALE-000015",
-    storeName: "Worzen",
-    totalCents: 150_000
-  });
+  const paidButOwesElsewhere = receipt({ customerDueCents: 75_000 });
   check(
     "a sale paid in full still reminds a customer who owes on earlier ones",
-    paidButOwesElsewhere.endsWith("paid in full. Your total due: BDT 750."),
+    paidButOwesElsewhere.includes("সম্পূর্ণ পরিশোধিত\nসর্বমোট বকেয়া: ৭৫০ টাকা"),
     paidButOwesElsewhere
   );
 
-  const paisa = saleCompleteSms({
+  const paisa = receipt({
     currency: "bdt",
     customerDueCents: 12_550,
     dueCents: 12_550,
     paidCents: 10_000,
-    saleNumber: "SALE-000016",
-    storeName: "Worzen",
     totalCents: 22_550
   });
   check(
     "paisa are printed only when there are some",
-    paisa.includes("total BDT 225.50") && paisa.includes("paid BDT 100,"),
+    paisa.includes("মোট বিল: ২২৫.৫০ টাকা") && paisa.includes("জমা: ১০০ টাকা"),
     paisa
+  );
+  check(
+    "another currency keeps its own code",
+    receipt({ currency: "USD" }).includes("মোট বিল: ১,৫০০ USD")
+  );
+  check(
+    "no sale number is in the receipt, and none is handed to it",
+    !read("apps/web/src/modules/sales/sale-sms.service.ts")
+      .split("saleCompleteSms({")[1]!
+      .split("storeId:")[0]!
+      .includes("saleNumber")
+  );
+  check(
+    "every character is one UTF-16 unit, which older phones and gateways can show",
+    [...older].length === older.length
   );
 }
 
@@ -191,7 +183,7 @@ console.log("\nPayment wording");
   );
 }
 
-console.log("\nOne plain message");
+console.log("\nLength");
 {
   const longName = "Worzen Fashion House and Lifestyle Store of Dhaka";
   const name = saleSmsStoreName(longName);
@@ -211,32 +203,26 @@ console.log("\nOne plain message");
     saleSmsStoreName("  Worzen   Fashion ") === "Worzen Fashion"
   );
 
-  // A big but real counter sale keeps the friendly wording.
+  // A big but real counter sale drops pleasantries, never a figure.
   const bigSale = saleCompleteSms({
     currency: "BDT",
     customerDueCents: 3_500_000,
     dueCents: 2_500_000,
     paidCents: 10_000_000,
-    saleNumber: "SALE-000123",
     storeName: longName,
     totalCents: 12_500_000
   });
   check(
-    `a sale in the lakhs with a long name keeps the friendly wording (${bigSale.length} characters)`,
-    bigSale.startsWith("Thank you for shopping at Worzen Fashion House and.") &&
-      bigSale.length <= 160,
+    `a sale in the lakhs with a long name stays in two parts (${bigSale.length} characters)`,
+    bigSale.startsWith("Worzen Fashion House and") && bigSale.length <= SALE_SMS_BANGLA_MAX,
+    bigSale
+  );
+  check(
+    "…and still says every figure",
+    ["১,২৫,০০০", "১,০০,০০০", "২৫,০০০", "৩৫,০০০"].every((figure) => bigSale.includes(figure)),
     bigSale
   );
 
-  const worstReceipt = saleCompleteSms({
-    currency: "BDT",
-    customerDueCents: 9_999_999_999,
-    dueCents: 999_999_999,
-    paidCents: 999_999_999,
-    saleNumber: "SALE-1766543210123",
-    storeName: longName,
-    totalCents: 1_999_999_998
-  });
   const worstPayment = salePaymentSms({
     amountCents: 999_999_999,
     currency: "BDT",
@@ -246,26 +232,17 @@ console.log("\nOne plain message");
     storeName: longName
   });
 
-  for (const [label, text] of [
-    ["receipt", worstReceipt],
-    ["payment", worstPayment]
-  ] as const) {
-    check(
-      `the ${label} stays one message at its longest (${text.length} characters)`,
-      text.length <= 160,
-      text
-    );
-    check(`the ${label} is plain ASCII, so it is not billed as Unicode`, isAscii(text), text);
-  }
-
   check(
-    "the shorter receipt still says every figure",
-    worstReceipt.includes("total BDT 19,999,999.98") &&
-      worstReceipt.includes("paid BDT 9,999,999.99") &&
-      worstReceipt.includes("due BDT 9,999,999.99") &&
-      worstReceipt.includes("Total due: BDT 99,999,999.99"),
-    worstReceipt
+    `the payment stays one message at its longest (${worstPayment.length} characters)`,
+    worstPayment.length <= 160,
+    worstPayment
   );
+  check(
+    "the payment is plain ASCII, so it is not billed as Unicode",
+    isAscii(worstPayment),
+    worstPayment
+  );
+
   const hugePayment = salePaymentSms({
     amountCents: 99_999_999_999,
     currency: "BDT",
@@ -357,6 +334,17 @@ console.log("\nWiring");
     "Settings > SMS shows both switches",
     settingsForm.includes('name="saleCompleteEnabled"') &&
       settingsForm.includes('name="salePaymentEnabled"')
+  );
+
+  check(
+    "the shop name in sale texts is the seller's own, is optional and never renames the store",
+    /saleSmsName\s+String\?/.test(settingBody) &&
+      settingsForm.includes('name="saleSmsName"') &&
+      settingsAction.includes("saleSmsName.length > SALE_SMS_STORE_NAME_MAX") &&
+      settingsAction.includes("saleSmsName: saleSmsName || null") &&
+      read("apps/web/src/modules/sales/sale-sms.service.ts").split(
+        "(await getStoreSaleSmsName(store.id)) ?? store.name"
+      ).length === 3
   );
 
   const types = read("apps/web/src/modules/notifications/notifications.types.ts");

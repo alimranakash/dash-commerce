@@ -10,9 +10,11 @@ import type { SaleStatus } from "./sale.schema";
  *
  * Every amount is the sale's stored figure, never re-added here, and the due is
  * the same "owed" the due reminder and the Sales Report use, so a customer is
- * never told a balance the shop's own pages disagree with. The copy is plain
- * ASCII, which keeps it to one 160-character message; a Bangla letter anywhere
- * would make it a 70-character Unicode one and double what it costs.
+ * never told a balance the shop's own pages disagree with.
+ *
+ * The receipt is in Bangla, which is sent as Unicode: 67 characters to a part
+ * instead of 160, so it is written to fit two. The payment note is still plain
+ * ASCII and one part.
  */
 
 /** Past this a store name is cut, so a long one cannot push the text into a second message. */
@@ -20,6 +22,9 @@ export const SALE_SMS_STORE_NAME_MAX = 24;
 
 /** One GSM-7 message. Past it the gateway bills two. */
 export const SALE_SMS_SEGMENT = 160;
+
+/** Two joined Unicode parts, which is what a Bangla receipt is allowed to cost. */
+export const SALE_SMS_BANGLA_MAX = 134;
 
 /**
  * The store's name, cut at a word where it can be. No ellipsis: the copy puts
@@ -49,10 +54,26 @@ function oneMessage(friendly: string, compact: string) {
   return friendly.length <= SALE_SMS_SEGMENT ? friendly : compact;
 }
 
+/** "১,৫০০ টাকা", with paisa only when there are some. */
+function banglaMoney(cents: number, currency: string) {
+  const digits = cents % 100 === 0 ? 0 : 2;
+  const amount = new Intl.NumberFormat("bn-BD", {
+    maximumFractionDigits: digits,
+    minimumFractionDigits: digits
+  }).format(cents / 100);
+  const code = currency.trim().toUpperCase() || "BDT";
+
+  return `${amount} ${code === "BDT" ? "টাকা" : code}`;
+}
+
 /**
- * The receipt. What was paid is named only when something was, and what is
- * due only when something is; a customer who also owes on earlier sales is
- * told their total, which is the number they will actually be asked for.
+ * The receipt, in Bangla and without the sale number, which means nothing to a
+ * customer. What was paid is named only when something was, and what is due
+ * only when something is; a customer who also owes on earlier sales is told
+ * their total, which is the number they will actually be asked for.
+ *
+ * The figures are never dropped. When a long store name or big amounts would
+ * need a third part, the pleasantries go instead, the last line first.
  */
 export function saleCompleteSms(input: {
   currency: string;
@@ -60,37 +81,37 @@ export function saleCompleteSms(input: {
   customerDueCents: number;
   dueCents: number;
   paidCents: number;
-  saleNumber: string;
   storeName: string;
   totalCents: number;
 }) {
-  const money = (cents: number) => formatDueAmount(cents, input.currency);
-  const parts = [`total ${money(input.totalCents)}`];
+  const money = (cents: number) => banglaMoney(cents, input.currency);
+  const lines = [`মোট বিল: ${money(input.totalCents)}`];
 
   if (input.dueCents > 0) {
     if (input.paidCents > 0) {
-      parts.push(`paid ${money(input.paidCents)}`);
+      lines.push(`জমা: ${money(input.paidCents)}`);
     }
 
-    parts.push(`due ${money(input.dueCents)}`);
+    lines.push(`বকেয়া: ${money(input.dueCents)}`);
   } else {
-    parts.push("paid in full");
+    lines.push("সম্পূর্ণ পরিশোধিত");
+  }
+
+  if (owesOnOtherSales(input.customerDueCents, input.dueCents)) {
+    lines.push(`সর্বমোট বকেয়া: ${money(input.customerDueCents)}`);
   }
 
   const store = saleSmsStoreName(input.storeName);
-  const owesElsewhere = owesOnOtherSales(input.customerDueCents, input.dueCents);
-  const sentence = `${input.saleNumber}: ${parts.join(", ")}.`;
+  const thanks = `${store}-এ কেনাকাটার জন্য ধন্যবাদ! ❤`;
+  const figures = lines.join("\n");
+  const shortest = `${store}\n${figures}`;
 
-  return oneMessage(
-    sentences(
-      `Thank you for shopping at ${store}.`,
-      sentence,
-      owesElsewhere ? `Your total due: ${money(input.customerDueCents)}.` : ""
-    ),
-    sentences(
-      `${store} ${sentence}`,
-      owesElsewhere ? `Total due: ${money(input.customerDueCents)}.` : ""
-    )
+  return (
+    [
+      `${thanks}\n\n${figures}\n\nআপনার আস্থার জন্য কৃতজ্ঞ।`,
+      `${thanks}\n\n${figures}`,
+      `${store}: ধন্যবাদ!\n${figures}`
+    ].find((text) => text.length <= SALE_SMS_BANGLA_MAX) ?? shortest
   );
 }
 

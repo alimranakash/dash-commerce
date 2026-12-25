@@ -704,6 +704,9 @@ model StoreMessagingSetting {
   saleCompleteEnabled Boolean  @default(false)
   /// Text the customer when a payment is taken on a sale that still owed.
   salePaymentEnabled  Boolean  @default(false)
+  /// The shop's name as those two texts say it, for a seller whose customers
+  /// know the counter by another name. Null means the store's own name.
+  saleSmsName         String?
   store               Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
   createdAt           DateTime @default(now())
   updatedAt           DateTime @default(now()) @updatedAt

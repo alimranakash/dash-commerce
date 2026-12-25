@@ -13,6 +13,7 @@ import {
   Truck
 } from "lucide-react";
 import { useActionState, useEffect, useState, type ReactNode } from "react";
+import { SALE_SMS_STORE_NAME_MAX, saleCompleteSms } from "../../sales/sale-sms";
 import { useUpgradePrompt } from "../../billing/components/plan-upgrade-provider";
 import type { StoreMessagingState } from "../store-messaging.actions";
 import { CUSTOM_ORDER_SMS_MAX_LENGTH, CUSTOM_ORDER_SMS_PLACEHOLDERS } from "../templates";
@@ -24,6 +25,7 @@ type StoreMessagingView = {
   orderCustomMessage: string;
   saleCompleteEnabled: boolean;
   salePaymentEnabled: boolean;
+  saleSmsName: string;
   smsEnabled: boolean;
 };
 
@@ -32,8 +34,16 @@ type Usage = { limit: number | null; remaining: number | null; used: number };
 type Action = (state: StoreMessagingState, formData: FormData) => Promise<StoreMessagingState>;
 
 const initialState: StoreMessagingState = { status: "idle" };
-const SALE_SMS_EXAMPLE =
-  "Thank you for shopping at Worzen. SALE-000012: total BDT 1,500, paid BDT 1,000, due BDT 500.";
+// Built by the sender's own function, so the page cannot show an old wording.
+const saleSmsExample = (storeName: string) =>
+  saleCompleteSms({
+    currency: "BDT",
+    customerDueCents: 50_000,
+    dueCents: 50_000,
+    paidCents: 100_000,
+    storeName,
+    totalCents: 150_000
+  }).replace(/\n+/g, " ");
 const inputClass =
   "mt-2 h-11 w-full rounded-lg border border-[#e4e3ee] bg-white px-3.5 text-sm text-[#30313d] outline-none transition placeholder:text-[#a2a3b0] focus:border-[#8b5cf6] focus:ring-4 focus:ring-[#7c3aed]/10";
 const labelClass = "block text-sm font-semibold text-[#20212c]";
@@ -43,11 +53,13 @@ const textareaClass = `${inputClass.replace("h-11 ", "")} min-h-24 resize-y py-2
 export function StoreSmsSettings({
   saveAction,
   settings,
+  storeName,
   testAction,
   usage
 }: {
   saveAction: Action;
   settings: StoreMessagingView;
+  storeName: string;
   testAction: Action;
   usage: Usage;
 }) {
@@ -55,6 +67,7 @@ export function StoreSmsSettings({
   const { openUpgrade } = useUpgradePrompt();
   const [customEnabled, setCustomEnabled] = useState(settings.orderCustomEnabled);
   const [customMessage, setCustomMessage] = useState(settings.orderCustomMessage);
+  const [saleSmsName, setSaleSmsName] = useState(settings.saleSmsName);
   const outOfAllowance = usage.remaining !== null && usage.remaining <= 0;
 
   // Switching SMS on without the plan for it opens the shared upgrade dialog.
@@ -125,7 +138,7 @@ export function StoreSmsSettings({
         >
           <Toggle
             defaultChecked={settings.saleCompleteEnabled}
-            hint={`When a sale is completed: the sale number, the total and what was paid, and what is still due if anything is. A customer who owes on other sales too is told their total due. For example: "${SALE_SMS_EXAMPLE}"`}
+            hint={`A Bangla receipt when a sale is completed: the total and what was paid, and what is still due if anything is. A customer who owes on other sales too is told their total due. Bangla text is longer to send, so the gateway usually bills it as two SMS. For example: "${saleSmsExample(saleSmsName.trim() || storeName)}"`}
             icon={<ReceiptText className="h-4 w-4" />}
             label="Text the customer when a sale is completed"
             name="saleCompleteEnabled"
@@ -137,6 +150,21 @@ export function StoreSmsSettings({
             label="Text the customer when they pay off a due"
             name="salePaymentEnabled"
           />
+          <label className={labelClass}>
+            Shop name in these messages
+            <input
+              className={inputClass}
+              maxLength={SALE_SMS_STORE_NAME_MAX}
+              name="saleSmsName"
+              onChange={(event) => setSaleSmsName(event.target.value)}
+              placeholder={storeName}
+              value={saleSmsName}
+            />
+            <span className="mt-1 block text-xs font-normal leading-5 text-[#74758a]">
+              Leave it empty to use your store&apos;s name. Changing it here does not rename your
+              store.
+            </span>
+          </label>
         </Card>
 
         <div>

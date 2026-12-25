@@ -4,7 +4,10 @@ import { moneyCents, outstandingSaleWhere } from "../campaigns/campaign-due";
 import { normalizeBangladeshPhone } from "../courier/courier-phone";
 import { errorForLog } from "../notifications/notifications.redact";
 import { sendSms } from "../notifications/notifications.service";
-import { getStoreSaleSmsSwitches } from "../notifications/store-messaging.service";
+import {
+  getStoreSaleSmsName,
+  getStoreSaleSmsSwitches
+} from "../notifications/store-messaging.service";
 import { saleCompleteSms, salePaymentSms } from "./sale-sms";
 
 /**
@@ -65,8 +68,7 @@ export async function sendSaleCompleteSms(store: SaleSmsStore, saleId: string) {
         customerDueCents: recipient.customerDueCents,
         dueCents: moneyCents(sale.dueAmount),
         paidCents: moneyCents(sale.paidAmount),
-        saleNumber: sale.saleNumber,
-        storeName: store.name,
+        storeName: (await getStoreSaleSmsName(store.id)) ?? store.name,
         totalCents: moneyCents(sale.total)
       }),
       storeId: store.id,
@@ -104,7 +106,7 @@ export async function sendSalePaymentSms(store: SaleSmsStore, saleId: string, am
         customerDueCents: recipient.customerDueCents,
         dueCents: moneyCents(sale.dueAmount),
         saleNumber: sale.saleNumber,
-        storeName: store.name
+        storeName: (await getStoreSaleSmsName(store.id)) ?? store.name
       }),
       storeId: store.id,
       template: "sale_payment",

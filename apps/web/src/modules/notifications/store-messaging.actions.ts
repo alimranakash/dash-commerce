@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { normalizeBangladeshPhone } from "../courier/courier-phone";
 import type { PlanFeatureKey } from "../billing/plan-features";
 import { PlanFeatureError, requirePlanFeature } from "../billing/subscription-limits";
+import { SALE_SMS_STORE_NAME_MAX } from "../sales/sale-sms";
 import { requireStore } from "../stores/queries";
 import { isNotificationError } from "./notifications-errors";
 import { errorForLog } from "./notifications.redact";
@@ -55,6 +56,15 @@ export async function saveStoreMessagingAction(
     };
   }
 
+  const saleSmsName = value(formData, "saleSmsName");
+
+  if (saleSmsName.length > SALE_SMS_STORE_NAME_MAX) {
+    return {
+      message: `The shop name in sale messages can be up to ${SALE_SMS_STORE_NAME_MAX} characters.`,
+      status: "error"
+    };
+  }
+
   try {
     await saveStoreMessagingSettings(store.id, {
       checkoutOtpEnabled: checked(formData, "checkoutOtpEnabled"),
@@ -63,6 +73,7 @@ export async function saveStoreMessagingAction(
       orderCustomMessage: orderCustomMessage || null,
       saleCompleteEnabled: checked(formData, "saleCompleteEnabled"),
       salePaymentEnabled: checked(formData, "salePaymentEnabled"),
+      saleSmsName: saleSmsName || null,
       smsEnabled: checked(formData, "smsEnabled")
     });
   } catch (error) {

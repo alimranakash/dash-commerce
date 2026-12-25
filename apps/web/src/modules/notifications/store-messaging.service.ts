@@ -22,6 +22,8 @@ export type StoreMessagingView = {
   orderCustomMessage: string;
   saleCompleteEnabled: boolean;
   salePaymentEnabled: boolean;
+  /** Empty when the sale texts use the store's own name. */
+  saleSmsName: string;
   smsEnabled: boolean;
 };
 
@@ -35,6 +37,7 @@ export async function getStoreMessagingView(storeId: string): Promise<StoreMessa
     orderCustomMessage: record?.orderCustomMessage ?? "",
     saleCompleteEnabled: record?.saleCompleteEnabled ?? false,
     salePaymentEnabled: record?.salePaymentEnabled ?? false,
+    saleSmsName: record?.saleSmsName ?? "",
     smsEnabled: record?.smsEnabled ?? false
   };
 }
@@ -48,6 +51,7 @@ export async function saveStoreMessagingSettings(
     orderCustomMessage: string | null;
     saleCompleteEnabled: boolean;
     salePaymentEnabled: boolean;
+    saleSmsName: string | null;
     smsEnabled: boolean;
   }
 ) {
@@ -100,6 +104,16 @@ export async function getStoreSaleSmsSwitches(storeId: string) {
     complete: Boolean(record?.smsEnabled && record.saleCompleteEnabled),
     payment: Boolean(record?.smsEnabled && record.salePaymentEnabled)
   };
+}
+
+/** The name the seller gave their sale texts, or null for the store's own. */
+export async function getStoreSaleSmsName(storeId: string) {
+  const record = await prisma.storeMessagingSetting.findUnique({
+    select: { saleSmsName: true },
+    where: { storeId }
+  });
+
+  return record?.saleSmsName?.trim() || null;
 }
 
 /**

@@ -36,6 +36,7 @@ export default async function StoreSmsSettingsPage() {
         <StoreSmsSettings
           saveAction={saveStoreMessagingAction}
           settings={settings}
+          storeName={store.name}
           testAction={sendStoreTestSmsAction}
           usage={usage}
         />
