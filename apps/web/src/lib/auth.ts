@@ -259,7 +259,10 @@ function resolveDefaultExport<T>(module: T): T extends { default: infer U } ? U 
     current &&
     typeof current === "object" &&
     "default" in current &&
-    Object.keys(current).every((key) => key === "default" || key === "__esModule")
+    // Node 23 and later also list a CommonJS module's own `module.exports` here.
+    Object.keys(current).every(
+      (key) => key === "default" || key === "__esModule" || key === "module.exports"
+    )
   ) {
     current = (current as { default: unknown }).default;
   }
