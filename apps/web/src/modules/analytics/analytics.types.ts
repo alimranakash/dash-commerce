@@ -33,6 +33,8 @@ export type DashboardTopProduct = {
   quantitySold: number;
 };
 
+export type ProductSalesTotal = Pick<DashboardTopProduct, "quantitySold" | "revenue">;
+
 export type DashboardLowStockProduct = {
   id: string;
   lowStockThreshold: number;

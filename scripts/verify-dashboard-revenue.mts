@@ -366,5 +366,23 @@ check(
     page.includes("<RecentSales currency={currency} trend={revenueTrend} />")
 );
 
+const productsPage = read("apps/web/src/app/dashboard/products/page.tsx");
+const productRow = read("apps/web/src/modules/products/components/product-row.tsx");
+
+check(
+  "with no limit the merge keeps every product sold, as the Products page needs",
+  mergeTopProducts(
+    Array.from({ length: 40 }, (_, index) => ({ productId: `p${index}`, quantity: 1, revenue: 1 })),
+    [],
+    Number.POSITIVE_INFINITY
+  ).length === 40
+);
+check(
+  "the Products page's Total Sales is Top Selling's own merge, and the row draws it",
+  service.includes("mergeTopProducts(groups.online, groups.sales, Number.POSITIVE_INFINITY)") &&
+    productsPage.includes("salesTotals.get(product.id)?.quantitySold") &&
+    productRow.includes("<ProductSales currency={currency} product={product} />")
+);
+
 console.log(`\n${failures === 0 ? "All checks passed." : `${failures} check(s) failed.`}`);
 process.exit(failures === 0 ? 0 : 1);

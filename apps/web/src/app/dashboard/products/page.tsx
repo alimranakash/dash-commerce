@@ -1,6 +1,7 @@
 import { Plus, ScanBarcode } from "lucide-react";
 import Link from "next/link";
 import { DashboardShell } from "../../../components/dashboard/dashboard-shell";
+import { getProductSalesTotals } from "../../../modules/analytics/analytics.service";
 import { ProductFilters } from "../../../modules/products/components/product-filters";
 import type { ProductListItem, ProductListStatus } from "../../../modules/products/components/product-list.types";
 import { ProductTable } from "../../../modules/products/components/product-table";
@@ -12,7 +13,10 @@ type ProductsPageProps = { searchParams: Promise<Record<string, string | string[
 
 export default async function ProductsPage({ searchParams }: ProductsPageProps) {
   const store = await requireStore();
-  const products = await getProductsForStore(store.id);
+  const [products, salesTotals] = await Promise.all([
+    getProductsForStore(store.id),
+    getProductSalesTotals({ organizationId: store.organizationId, storeId: store.id })
+  ]);
   const params = await searchParams;
   const activeStatus = statusFromParam(valueOf(params.status));
   const search = valueOf(params.search);
@@ -43,6 +47,8 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
     id: product.id,
     imageUrl: product.images[0]?.url ?? null,
     price: product.price.toString(),
+    quantitySold: salesTotals.get(product.id)?.quantitySold ?? 0,
+    salesRevenue: salesTotals.get(product.id)?.revenue ?? "0.00",
     slug: product.slug,
     status: product.status,
     stockQuantity: product.stockQuantity,

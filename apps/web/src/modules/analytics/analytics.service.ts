@@ -12,14 +12,16 @@ import type {
   DashboardMetrics,
   DashboardRecentOrder,
   DashboardRevenueTrend,
-  DashboardTopProduct
+  DashboardTopProduct,
+  ProductSalesTotal
 } from "./analytics.types";
 import {
   buildRevenueTrend,
   centsToAmount,
   dashboardClock,
   mergeTopProducts,
-  revenueSplit
+  revenueSplit,
+  type DashboardScope
 } from "./dashboard-revenue";
 
 /*
@@ -112,6 +114,24 @@ export async function getTopProducts(storeId: string): Promise<DashboardTopProdu
     revenue: centsToAmount(product.revenueCents),
     title: titles.get(product.productId) ?? "Deleted product"
   }));
+}
+
+/**
+ * Units sold and what they brought in, for every product that has sold at all:
+ * the Products page's Total Sales column. Top Selling's own merge without its
+ * limit, so the two can never quote different figures for one product.
+ */
+export async function getProductSalesTotals(
+  scope: DashboardScope
+): Promise<Map<string, ProductSalesTotal>> {
+  const groups = await getProductSalesRecords(scope);
+
+  return new Map(
+    mergeTopProducts(groups.online, groups.sales, Number.POSITIVE_INFINITY).map((product) => [
+      product.productId,
+      { quantitySold: product.quantitySold, revenue: centsToAmount(product.revenueCents) }
+    ])
+  );
 }
 
 export async function getLowStockProducts(storeId: string): Promise<DashboardLowStockProduct[]> {

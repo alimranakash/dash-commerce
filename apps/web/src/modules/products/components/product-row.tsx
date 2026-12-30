@@ -27,13 +27,18 @@ export function ProductRow({ currency, isPending, onSelect, onStatusChange, prod
       <td className="px-3 py-5 text-xs text-[#555660]">{product.category?.name ?? "Uncategorized"}</td>
       <td className="px-3 py-5 text-xs font-medium text-[#3e3f48]">{formatMoney(product.price, currency)}</td>
       <td className="px-3 py-5 text-xs text-[#555660]">{product.stockQuantity}</td>
-      <td className="px-4 py-5 text-xs text-[#555660]">—</td>
+      <td className="px-4 py-5 text-xs text-[#555660]"><ProductSales currency={currency} product={product} /></td>
     </tr>
   );
 }
 
 export function ProductThumbnail({ product }: { product: ProductListItem }) {
   return <span className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-md border border-[#ecebf2] bg-[#fafafa]">{product.imageUrl ? <img alt="" className="h-full w-full object-cover" src={product.imageUrl} /> : <ImageIcon className="h-4 w-4 text-[#b6b7c0]" />}</span>;
+}
+
+/** Units sold, with what they brought in underneath once there is something to show. */
+export function ProductSales({ currency, product }: { currency: string; product: ProductListItem }) {
+  return <>{product.quantitySold}{product.quantitySold > 0 ? <span className="mt-1 block text-[10px] text-[#92939d]">{formatMoney(product.salesRevenue, currency)}</span> : null}</>;
 }
 
 function formatMoney(value: string, currency: string) { return new Intl.NumberFormat("en", { currency, style: "currency" }).format(Number(value)); }
