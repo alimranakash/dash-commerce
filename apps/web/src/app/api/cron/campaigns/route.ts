@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { runSchedulerTick } from "../../../../modules/campaigns/campaign-scheduler";
+import { runSocialTick } from "../../../../modules/social-posting/social-scheduler";
 
 /**
  * The campaign scheduler's entry point from outside.
@@ -14,6 +15,8 @@ import { runSchedulerTick } from "../../../../modules/campaigns/campaign-schedul
  * ones already sending, then returns within its time budget so the next call
  * does not pile up behind it. Calling it more often than campaigns need is
  * harmless: with nothing due it does nothing.
+ *
+ * It also sends the social posts that are due, beside the SMS and never ahead of it.
  *
  * Unlike `/api/domains/authorize`, whose token is optional, an unset
  * `CRON_SECRET` disables this route outright. That endpoint answers a question;
@@ -52,7 +55,11 @@ async function handle(request: NextRequest) {
   }
 
   try {
-    return NextResponse.json({ ok: true, ...(await runSchedulerTick()) });
+    // Started first and awaited last: a slow platform does not hold up an SMS.
+    const social = runSocialTick();
+    const campaigns = await runSchedulerTick();
+
+    return NextResponse.json({ ok: true, ...campaigns, social: await social });
   } catch (error) {
     // Logged loudly and answered with a 500: a scheduler that silently returns
     // 200 while failing is one nobody notices has stopped working.

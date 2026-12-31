@@ -101,6 +101,8 @@ const GROWTH_FEATURES: PlanFeatureKey[] = [
   // paying to send traffic is exactly the one whose conversions stop being
   // counted client-side.
   "server_side_tracking",
+  // Reaching people who are not on the site yet, like the campaigns above.
+  "social_auto_post",
   "upsell_cross_sell"
 ];
 

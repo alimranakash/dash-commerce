@@ -69,8 +69,17 @@ export function resolveLocalMediaPath(key: string): string | null {
   return target;
 }
 
-/** What to send a browser for a stored key. Unknown extensions are not served. */
+/**
+ * What to send a browser for a stored key. Unknown extensions are not served.
+ *
+ * The one text file is the proof of ownership a platform asks for beside the
+ * photos it downloads (`modules/social-posting/social-verification-file.ts`).
+ */
 export function contentTypeForMediaKey(key: string): string | null {
+  if (/[\\/]stores[\\/][^\\/]+[\\/]social[\\/][\w-]+\.txt$/.test(key)) {
+    return "text/plain; charset=utf-8";
+  }
+
   return mediaContentTypes[extname(key).toLowerCase()] ?? null;
 }
 

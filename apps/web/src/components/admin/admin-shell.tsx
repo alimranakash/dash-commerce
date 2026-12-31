@@ -10,6 +10,7 @@ import {
   MessageSquare,
   PackageOpen,
   ScrollText,
+  Share2,
   Shield,
   Store,
   UserRound,
@@ -46,6 +47,7 @@ const adminLinks: AdminNavItem[] = [
   { href: "/admin/payments", icon: CreditCard, label: "Payments" },
   { href: "/admin/support", icon: HelpCircle, label: "Support" },
   { href: "/admin/messaging", icon: MessageSquare, label: "Messaging" },
+  { href: "/admin/social", icon: Share2, label: "Social Apps" },
   { href: "/admin/logs", icon: ScrollText, label: "Logs" }
 ];
 

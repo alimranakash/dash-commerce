@@ -1165,6 +1165,46 @@ const docsInput: Array<{ title: string; pages: PageInput[] }> = [
         related: ["General Settings", "Storefront Footer", "Analytics & Tracking"]
       }),
       page({
+        slug: "settings/social-auto-post",
+        title: "Social Auto-Post",
+        intro:
+          "নতুন product তৈরি করলে সেটি photo, price ও link সহ নিজে থেকেই আপনার Facebook Page, Instagram, Threads, TikTok, Pinterest ও Telegram-এ post হয়। Growth plan থেকে পাওয়া যায়।",
+        useCase: [
+          "একই product বারবার আলাদা করে সব social media-তে post করার সময় বাঁচাতে।",
+          "কোন product কোন page বা account-এ যাবে তা আগে থেকে ঠিক করে রাখতে।",
+          "পুরনো product আবার share করতে।"
+        ],
+        steps: [
+          "Settings > Social Auto-Post খুলুন।",
+          "যে platform-এ post করতে চান সেখানে Set up চাপুন। বাংলা ধাপগুলো দেখে নিজের app বানান এবং তার দুটো key নিচের ঘরে Save করুন। Card-এ সরাসরি Connect থাকলে এই ধাপ লাগবে না।",
+          "Connect চাপুন এবং login করুন।",
+          "নিজের page, account বা board বেছে নিয়ে Connect selected চাপুন।",
+          "প্রতিটি account-এর Auto-post tick দিয়ে ঠিক করুন কোথায় নিজে থেকে post হবে।",
+          "Post new products automatically চালু করুন, caption ও hashtags লিখুন, তারপর Save চাপুন।",
+          "Product তৈরির সময় Post to social media card থেকে শুধু ওই product-এর জন্য account বাদ দিতে পারেন।"
+        ],
+        important: [
+          "Draft বা Hidden product post হয় না; Active ও Public হলে তখন post হয়।",
+          "TikTok-এ post draft হিসেবে আপনার TikTok inbox-এ যায়। কে দেখতে পাবে তা বেছে নিয়ে আপনাকেই Post চাপতে হয়, এটি TikTok-এর নিয়ম।",
+          "Instagram account অবশ্যই Business বা Creator হতে হবে এবং একটি Facebook Page-এর সাথে link করা থাকতে হবে।",
+          "Facebook-এর personal profile-এ post করা যায় না, শুধু Page-এ যায়।",
+          "নিজের Facebook app বানালে শেষে সেটা Publish করতে হবে, না হলে post শুধু আপনি দেখবেন।",
+          "Pinterest-এ Standard access না পাওয়া পর্যন্ত pin শুধু আপনি দেখতে পান।",
+          "শুধু Owner বা Admin account connect ও setting পরিবর্তন করতে পারেন।"
+        ],
+        tips: [
+          "ভুল ঠিক করার সময় রাখতে When-এ ১০ বা ৩০ মিনিট দেরি দিন।",
+          "Telegram-এর জন্য @BotFather থেকে bot বানিয়ে channel-এ admin করুন, তারপর bot token ও channel-এর নাম দিন।",
+          "পুরনো product share করতে product-এর edit page থেকে Share now চাপুন।"
+        ],
+        commonMistakes: [
+          "App secret কাউকে পাঠানো বা post করা। এটা password-এর মতো গোপন রাখুন।",
+          "Photo ছাড়া product তৈরি করা; Instagram, TikTok ও Pinterest-এ photo লাগে।",
+          '"May already be posted" লেখা থাকলে আগে platform-এ না দেখে Retry চাপা, এতে দুইবার post হতে পারে।'
+        ],
+        related: ["Social Settings", "Add Product", "Product Status"]
+      }),
+      page({
         slug: "analytics-tracking",
         title: "Analytics & Tracking",
         intro:

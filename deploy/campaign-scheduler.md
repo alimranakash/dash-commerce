@@ -25,6 +25,9 @@ minutes.
   hours past its time, or stuck half-sent for a day, is paused with the reason on
   it, and the seller presses Resume or cancels it.
 
+- **Social Auto-Post** has a timer of its own beside this one, under the same rules, and
+  the endpoint below runs it too. See [docs/social-auto-post.md](../docs/social-auto-post.md).
+
 ## Driving it from outside (optional)
 
 One endpoint runs the same tick:

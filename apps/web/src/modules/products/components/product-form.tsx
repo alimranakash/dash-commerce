@@ -24,6 +24,8 @@ import {
   quickCreateProductTagAction,
   type ProductActionState
 } from "../product.actions";
+import { ProductSocialPanel } from "../../social-posting/components/product-social-panel";
+import type { SocialAccountView } from "../../social-posting/social-accounts.service";
 import type { ProductVariantConfiguration } from "../product-variants.service";
 import { ProductDescriptionEditor } from "./product-description-editor";
 import { ProductImageSlots } from "./product-image-slots";
@@ -88,6 +90,8 @@ type ProductFormProps = {
   relationCandidates: ProductRelationOption[];
   relationSelections: ProductRelationSelections;
   relationSuggestions: ProductRelationSuggestion[];
+  /** Where a new product can be posted. Only the create page passes it. */
+  socialAccounts?: SocialAccountView[] | undefined;
   storeSlug: string;
   submitLabel: string;
   tags: ProductFormCategory[];
@@ -108,6 +112,7 @@ export function ProductForm({
   relationCandidates,
   relationSelections,
   relationSuggestions,
+  socialAccounts,
   storeSlug,
   submitLabel,
   tags
@@ -611,6 +616,15 @@ export function ProductForm({
               </select>
             </label>
           </ProductEditorCard>
+
+          {socialAccounts?.length ? (
+            <ProductEditorCard
+              description="Posted by itself once the product is Active and Public."
+              title="Post to social media"
+            >
+              <ProductSocialPanel accounts={socialAccounts} />
+            </ProductEditorCard>
+          ) : null}
 
           <ProductEditorCard
             description="Organize products without leaving this form."

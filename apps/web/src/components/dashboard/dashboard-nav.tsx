@@ -102,6 +102,7 @@ const NAV_FEATURE_BY_HREF: Record<string, PlanFeatureKey> = {
   "/dashboard/settings/domains": "custom_domain",
   "/dashboard/settings/integrations": "api_access",
   "/dashboard/settings/sms": "sms_notifications",
+  "/dashboard/settings/social-posting": "social_auto_post",
   "/dashboard/settings/team": "team",
   "/dashboard/storefront/search": "search_discovery",
   // Analytics & Tracking, one row per platform. Three tiers in one menu, which
@@ -193,6 +194,7 @@ const settingsLinks = [
   { href: "/dashboard/settings/sms", label: "SMS" },
   { href: "/dashboard/settings/invoice", label: "Invoice" },
   { href: "/dashboard/settings/social", label: "Social" },
+  { href: "/dashboard/settings/social-posting", label: "Social Auto-Post" },
   { href: "/dashboard/payments", label: "Payments" },
   { href: "/dashboard/shipping", label: "Shipping" }
 ];
@@ -362,6 +364,7 @@ const MANAGER_ONLY_HREFS: ReadonlySet<string> = new Set([
   "/dashboard/settings/invoice",
   "/dashboard/settings/sms",
   "/dashboard/settings/social",
+  "/dashboard/settings/social-posting",
   "/dashboard/shipping"
 ]);
 

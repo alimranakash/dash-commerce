@@ -3,6 +3,7 @@ import { ZodError } from "zod";
 import { canCreateProduct } from "../../../modules/billing/subscription-limits";
 import { getCurrentStore } from "../../../modules/stores/queries";
 import { createProduct, getProductsForStore } from "../../../modules/products/product.service";
+import { queueNewProductPosts } from "../../../modules/social-posting/social-posts.service";
 
 export async function GET() {
   const store = await getCurrentStore();
@@ -40,6 +41,8 @@ export async function POST(request: Request) {
 
   try {
     const product = await createProduct(store.id, await request.json());
+
+    await queueNewProductPosts({ productId: product.id, storeId: store.id });
 
     return NextResponse.json(
       {

@@ -10,6 +10,7 @@ import { setProductRelations } from "../merchandising/merchandising.service";
 import type { SetProductRelationsInput } from "../merchandising/merchandising.schema";
 import type { ProductContentWrite } from "../product-content/product-content.repository";
 import { saveProductContentFields } from "../product-content/product-content.service";
+import { queueNewProductPosts } from "../social-posting/social-posts.service";
 import { requireStore } from "../stores/queries";
 import {
   archiveProduct,
@@ -42,6 +43,7 @@ export async function createProductAction(input: CreateProductInput) {
   await assertCanCreateProduct(store.id);
   const product = await createProduct(store.id, input);
 
+  await queueNewProductPosts({ productId: product.id, storeId: store.id });
   revalidatePath("/dashboard");
 
   return product;
@@ -52,6 +54,7 @@ export async function createProductFormAction(
   formData: FormData
 ): Promise<ProductActionState> {
   const store = await requireStore();
+  let queued: number;
 
   try {
     const payload = productPayloadFromFormData(formData);
@@ -73,12 +76,21 @@ export async function createProductFormAction(
     });
     await setProductRelations(store.id, product.id, payload.relations);
     await saveProductContentFields(store.id, product.id, payload.content);
+    // Last, so a post can only ever describe a product saved whole.
+    queued = await queueNewProductPosts({
+      // Absent when the form had nothing to offer; then the settings decide.
+      ...(formData.has("socialPostShown")
+        ? { accountIds: getValues(formData, "socialAccountIds") }
+        : {}),
+      productId: product.id,
+      storeId: store.id
+    });
   } catch (error) {
     return productErrorState(error);
   }
 
   revalidatePath("/dashboard/products");
-  redirect("/dashboard/products?created=1");
+  redirect(`/dashboard/products?created=1${queued > 0 ? `&social=${queued}` : ""}`);
 }
 
 async function assertCanCreateProduct(storeId: string) {

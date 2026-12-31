@@ -49,6 +49,7 @@
     "verify:variant-picker": "tsx scripts/verify-variant-picker.mts",
     "verify:sale-product-picker": "tsx scripts/verify-sale-product-picker.mts",
     "verify:storefront-routing": "tsx scripts/verify-storefront-routing.mts",
+    "verify:social-posting": "tsx scripts/verify-social-posting.mts",
     "db:backfill-plans": "tsx scripts/backfill-plans.mts",
     "db:backfill-free-trials": "tsx scripts/backfill-free-trials.mts",
     "db:generate": "npm run db:generate -w @dash/db",

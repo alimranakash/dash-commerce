@@ -190,7 +190,8 @@ async function main() {
     ["loyalty", "Starter"],
     // Reaching out.
     ["campaigns", "Growth"],
-    ["abandoned_cart", "Growth"]
+    ["abandoned_cart", "Growth"],
+    ["social_auto_post", "Growth"]
   ];
 
   for (const [key, expected] of MARKETING_TIERS) {

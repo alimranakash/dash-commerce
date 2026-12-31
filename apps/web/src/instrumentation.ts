@@ -1,6 +1,6 @@
 /**
- * Runs once when the server starts. Its one job is the campaign scheduler, so
- * scheduled campaigns and SMS automations send without a cron line on the host.
+ * Runs once when the server starts. It starts the two schedulers, so campaigns,
+ * SMS automations and social posts go out without a cron line on the host.
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
@@ -17,6 +17,10 @@ export async function register() {
       const { startCampaignScheduler } = await import("./modules/campaigns/campaign-scheduler");
 
       startCampaignScheduler();
+
+      const { startSocialScheduler } = await import("./modules/social-posting/social-scheduler");
+
+      startSocialScheduler();
     } catch (error) {
       // An error thrown here stops the server from starting, and a shop that
       // is down is worse than one whose campaigns are late.

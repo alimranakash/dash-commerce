@@ -91,7 +91,12 @@ function sortProducts<T extends { price: unknown; stockQuantity: number; title: 
   return sorted;
 }
 function getProductsMessage(searchParams: Record<string, string | string[] | undefined>) {
-  if (searchParams.created) return "Product created.";
+  if (searchParams.created) {
+    const social = Number(valueOf(searchParams.social));
+    return social > 0
+      ? `Product created. It will be posted to ${social} social ${social === 1 ? "account" : "accounts"} once it is Active and Public.`
+      : "Product created.";
+  }
   if (searchParams.updated) return "Product updated.";
   if (searchParams.archived) return "Product moved to trash.";
   if (searchParams.restored) return "Product restored.";

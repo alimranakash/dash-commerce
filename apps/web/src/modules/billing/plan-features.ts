@@ -66,6 +66,7 @@ export const PLAN_FEATURE_KEYS = [
   "server_side_tracking",
   "sms_automation",
   "sms_notifications",
+  "social_auto_post",
   "suppliers",
   "team",
   "tiktok_tracking",
@@ -408,6 +409,17 @@ export const PLAN_FEATURE_REGISTRY: Record<PlanFeatureKey, PlanFeatureDefinition
   sms_notifications: {
     description: "Choose which order events text your customers, and the sender they come from.",
     label: "SMS",
+    status: "available"
+  },
+  /**
+   * Posting products to the shop's own social accounts, on their own when one is
+   * created or by a Share button. Distinct from `facebook_automation`, which is
+   * about conversations. Disconnecting and switching off are ungated.
+   */
+  social_auto_post: {
+    description:
+      "Post every new product to Facebook, Instagram, TikTok and more, on its own or in one click.",
+    label: "Social Auto-Post",
     status: "available"
   },
   suppliers: {

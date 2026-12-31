@@ -633,6 +633,11 @@ model Store {
   loyaltySetting             StoreLoyaltySetting?
   loyaltyMembers             LoyaltyMember[]
   loyaltyConflicts           LoyaltyEnrollmentConflict[]
+  socialPostingSetting       StoreSocialPostingSetting?
+  socialAccounts             SocialAccount[]
+  socialConnectSessions      SocialConnectSession[]
+  socialApps                 StoreSocialApp[]
+  socialPosts                SocialPost[]
   createdAt                  DateTime                    @default(now())
   updatedAt                  DateTime                    @default(now()) @updatedAt
 
@@ -1086,6 +1091,7 @@ model Product {
   orderBumps          OrderBump[]
   bundleItems         BundleItem[]
   wishlistItems       WishlistItem[]
+  socialPosts         SocialPost[]
   createdAt           DateTime                    @default(now())
   updatedAt           DateTime                    @default(now()) @updatedAt
 
@@ -3151,4 +3157,174 @@ model WishlistItem {
   /// The seller's demand report: how many shoppers saved each product.
   @@index([storeId, productId])
   @@index([productId])
+}
+
+enum SocialPlatform {
+  FACEBOOK
+  INSTAGRAM
+  THREADS
+  TIKTOK
+  PINTEREST
+  TELEGRAM
+}
+
+enum SocialAccountStatus {
+  CONNECTED
+  /// The platform refused our token. Nothing is sent until the seller reconnects.
+  NEEDS_RECONNECT
+}
+
+enum SocialPostTrigger {
+  /// Queued because a product was created.
+  AUTO
+  /// A person pressed Share, or Retry.
+  MANUAL
+}
+
+enum SocialPostStatus {
+  /// Waiting for its time, and for the product to be on the storefront.
+  QUEUED
+  /// Claimed by one runner, talking to the platform now.
+  PUBLISHING
+  /// The platform has it and is still working on it; `state` says where to resume.
+  PROCESSING
+  PUBLISHED
+  /// In the seller's own app, waiting for them to post it (TikTok).
+  DRAFTED
+  FAILED
+  CANCELLED
+}
+
+/// The app a platform admin registered with one platform, entered in Admin >
+/// Social Apps. One for the whole deployment: every seller signs in through it.
+model SocialApp {
+  /// "meta", "tiktok", "threads" or "pinterest".
+  provider      String   @id
+  appId         String
+  /// Encrypted by lib/secret-box.ts, and never sent to the browser.
+  appSecret     String
+  /// Meta only: a "Facebook Login for Business" configuration.
+  loginConfigId String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @default(now()) @updatedAt
+}
+
+/// The same, registered by a seller for their own shop alone. It comes before
+/// the platform's for that shop.
+model StoreSocialApp {
+  storeId       String
+  provider      String
+  appId         String
+  /// Encrypted by lib/secret-box.ts, and never sent to the browser.
+  appSecret     String
+  loginConfigId String?
+  store         Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @default(now()) @updatedAt
+
+  @@id([storeId, provider])
+}
+
+/// How a store posts its products to social media. No row means never set up,
+/// which is off.
+model StoreSocialPostingSetting {
+  id              String   @id @default(cuid())
+  storeId         String   @unique
+  /// The master switch for posting on its own. Sharing by hand does not need it.
+  enabled         Boolean  @default(false)
+  captionTemplate String
+  hashtags        String   @default("")
+  /// Minutes between creating a product and posting it: time to fix a typo.
+  delayMinutes    Int      @default(0)
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @default(now()) @updatedAt
+}
+
+/// One Facebook Page, Instagram account, TikTok account, Pinterest board,
+/// Threads profile or Telegram channel a store may post to.
+model SocialAccount {
+  id             String              @id @default(cuid())
+  storeId        String
+  platform       SocialPlatform
+  /// The platform's own id for it: page id, IG user id, board id, chat id.
+  externalId     String
+  name           String
+  username       String?
+  avatarUrl      String?
+  /// Encrypted by lib/secret-box.ts, and never sent to the browser.
+  credentials    String
+  /// Accounts that share one sign-in (every board of one Pinterest user), so a
+  /// refreshed token reaches all of them.
+  connectionKey  String
+  /// Whether a new product is posted here without anyone asking.
+  autoPost       Boolean             @default(true)
+  status         SocialAccountStatus @default(CONNECTED)
+  statusNote     String?
+  tokenExpiresAt DateTime?
+  /// When to renew the token even if nothing is posted, so it never lapses.
+  refreshDueAt   DateTime?
+  store          Store               @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  posts          SocialPost[]
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @default(now()) @updatedAt
+
+  @@unique([storeId, platform, externalId])
+  @@index([refreshDueAt])
+}
+
+/// What a sign-in returned, held while the seller picks which pages to connect.
+/// Short-lived, encrypted, and deleted once used.
+model SocialConnectSession {
+  id        String   @id @default(cuid())
+  storeId   String
+  userId    String
+  /// Encrypted: it carries the page tokens.
+  payload   String
+  expiresAt DateTime
+  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([storeId])
+  @@index([expiresAt])
+}
+
+/// One product on one account, and what became of it. This table is the queue.
+model SocialPost {
+  id          String            @id @default(cuid())
+  storeId     String
+  productId   String
+  /// Null once the account is disconnected; `accountName` keeps the history readable.
+  accountId   String?
+  accountName String
+  platform    SocialPlatform
+  trigger     SocialPostTrigger @default(AUTO)
+  status      SocialPostStatus  @default(QUEUED)
+  /// Words typed for this one share. Null builds the caption from the product
+  /// as it is at the moment of posting.
+  caption     String?
+  /// `auto:<accountId>:<productId>`, so a product is auto-posted to an account
+  /// once, ever. Null for a share by hand.
+  dedupeKey   String?           @unique
+  /// When to try next.
+  scheduledAt DateTime          @default(now())
+  attempts    Int               @default(0)
+  claimedAt   DateTime?
+  /// Where to pick up a post the platform is still processing.
+  state       Json?
+  externalId  String?
+  permalink   String?
+  error       String?
+  publishedAt DateTime?
+  store       Store             @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  product     Product           @relation(fields: [productId], references: [id], onDelete: Cascade)
+  account     SocialAccount?    @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @default(now()) @updatedAt
+
+  /// The runner's sweep.
+  @@index([status, scheduledAt])
+  @@index([storeId, createdAt])
+  @@index([productId])
+  @@index([accountId])
 }

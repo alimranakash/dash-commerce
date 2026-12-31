@@ -11,8 +11,8 @@
  */
 
 /* ---- Tailwind utilities ----------------------------------------------
-   489 overrides derived from 504 colour utilities
-   found across 1122 source files. */
+   494 overrides derived from 509 colour utilities
+   found across 1161 source files. */
 
 [data-theme="dark"] .divide-\[\#ececf5\] > :where(:not(:last-child)),
 [data-theme="dark"] .border-\[\#e6e6ee\],
@@ -140,7 +140,8 @@
 }
 
 [data-theme="dark"] .after\:bg-white::after,
-[data-theme="dark"] .bg-white {
+[data-theme="dark"] .bg-white,
+[data-theme="dark"] .hover\:bg-white:hover {
   background-color: var(--dm-surface);
 }
 
@@ -170,6 +171,10 @@
 
 [data-theme="dark"] .bg-\[\#6d3cf5\] {
   background-color: #6d3cf5;
+}
+
+[data-theme="dark"] .bg-\[\#7547f8\] {
+  background-color: #7547f8;
 }
 
 [data-theme="dark"] .bg-\[\#7548f5\] {
@@ -336,6 +341,10 @@
 
 [data-theme="dark"] .bg-\[\#f1f1f5\] {
   background-color: #1c1d24;
+}
+
+[data-theme="dark"] .bg-\[\#f2edff\] {
+  background-color: #1a1034;
 }
 
 [data-theme="dark"] .bg-\[\#f2efff\] {
@@ -641,6 +650,10 @@
 
 [data-theme="dark"] .hover\:bg-\[\#6438e8\]:hover {
   background-color: #6438e8;
+}
+
+[data-theme="dark"] .hover\:bg-\[\#6838ec\]:hover {
+  background-color: #6838ec;
 }
 
 [data-theme="dark"] .hover\:bg-\[\#6d28d9\]:hover,
@@ -1020,6 +1033,11 @@
   color: #aa91ed;
 }
 
+[data-theme="dark"] .hover\:text-\[\#b3273f\]:hover,
+[data-theme="dark"] .text-\[\#b3273f\] {
+  color: #ed91a1;
+}
+
 [data-theme="dark"] .hover\:text-rose-700:hover,
 [data-theme="dark"] .hover\:text-rose-800:hover,
 [data-theme="dark"] .text-rose-500,
@@ -1318,10 +1336,6 @@
 
 [data-theme="dark"] .text-\[\#a9741c\] {
   color: #edcb91;
-}
-
-[data-theme="dark"] .text-\[\#b3273f\] {
-  color: #ed91a1;
 }
 
 [data-theme="dark"] .text-\[\#b45309\] {

@@ -10,17 +10,20 @@ import { canGenerateProductContent } from "../../../../modules/product-content/p
 import { ProductForm } from "../../../../modules/products/components/product-form";
 import { createProductFormAction } from "../../../../modules/products/product.actions";
 import { getProductTaxonomyItems } from "../../../../modules/products/product-taxonomy.service";
+import { listSocialAccountsForNewProduct } from "../../../../modules/social-posting/social-posts.service";
 import { requireStore } from "../../../../modules/stores/queries";
 
 export default async function NewProductPage() {
   const store = await requireStore();
-  const [categories, tags, brands, relationCandidates, aiEnabled] = await Promise.all([
-    getCategoriesForStore(store.id),
-    getProductTaxonomyItems(store.id, "TAG"),
-    getProductTaxonomyItems(store.id, "BRAND"),
-    getProductRelationCandidates(store.id),
-    canGenerateProductContent(store.id)
-  ]);
+  const [categories, tags, brands, relationCandidates, aiEnabled, socialAccounts] =
+    await Promise.all([
+      getCategoriesForStore(store.id),
+      getProductTaxonomyItems(store.id, "TAG"),
+      getProductTaxonomyItems(store.id, "BRAND"),
+      getProductRelationCandidates(store.id),
+      canGenerateProductContent(store.id),
+      listSocialAccountsForNewProduct(store.id)
+    ]);
 
   return (
     <DashboardShell storeSlug={store.slug}>
@@ -51,6 +54,7 @@ export default async function NewProductPage() {
           relationCandidates={relationCandidates}
           relationSelections={emptyProductRelationSelections()}
           relationSuggestions={[]}
+          socialAccounts={socialAccounts}
           storeSlug={store.slug}
           submitLabel="Create product"
           tags={tags.map((tag) => ({

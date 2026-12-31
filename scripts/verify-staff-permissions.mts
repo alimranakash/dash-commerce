@@ -63,6 +63,9 @@ const EXPECTED_GUARDS: Record<string, GuardExpectation> = {
   "sales/sale-return.actions.ts": "member",
   "settings/settings.actions.ts": "manager",
   "shipping/shipping.actions.ts": "manager",
+  // The accounts speak in the shop's name; sharing one product is catalogue work.
+  "social-posting/social-accounts.actions.ts": "manager",
+  "social-posting/social-posts.actions.ts": "member",
   "staff/staff.actions.ts": "manager",
   "storefront/templates/template.actions.ts": "manager",
   "storeos/storeos.actions.ts": "mixed",
@@ -73,6 +76,7 @@ const EXPECTED_GUARDS: Record<string, GuardExpectation> = {
 const NO_STORE_GUARD = new Set([
   "admin/admin-payments.actions.ts",
   "admin/admin-plans.actions.ts",
+  "admin/admin-social.actions.ts",
   "admin/admin-stores.actions.ts",
   "admin/admin-subscriptions.actions.ts",
   "admin/admin-support.actions.ts",

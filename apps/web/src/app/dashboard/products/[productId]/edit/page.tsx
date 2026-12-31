@@ -23,6 +23,9 @@ import {
 } from "../../../../../modules/products/product-taxonomy.service";
 import { getProductVariantConfiguration } from "../../../../../modules/products/product-variants.service";
 import { getProductByIdForStore } from "../../../../../modules/products/product.service";
+import { ProductShareCard } from "../../../../../modules/social-posting/components/product-share-card";
+import { listSocialAccounts } from "../../../../../modules/social-posting/social-accounts.service";
+import { listSocialPosts } from "../../../../../modules/social-posting/social-posts.service";
 import { requireStore } from "../../../../../modules/stores/queries";
 
 type EditProductPageProps = {
@@ -48,7 +51,9 @@ export default async function EditProductPage({ params }: EditProductPageProps) 
     relationSelections,
     relationSuggestions,
     content,
-    aiEnabled
+    aiEnabled,
+    socialAccounts,
+    socialPosts
   ] = await Promise.all([
     getProductByIdForStore(store.id, productId),
     getCategoriesForStore(store.id),
@@ -63,7 +68,9 @@ export default async function EditProductPage({ params }: EditProductPageProps) 
     getProductRelationSelections(store.id, productId),
     getProductRelationSuggestions(store.id, productId),
     getProductContentFields(store.id, productId),
-    canGenerateProductContent(store.id)
+    canGenerateProductContent(store.id),
+    listSocialAccounts(store.id),
+    listSocialPosts(store.id, 10, productId)
   ]);
 
   if (!product) {
@@ -154,6 +161,12 @@ export default async function EditProductPage({ params }: EditProductPageProps) 
             id: tag.id,
             name: tag.name
           }))}
+        />
+        <ProductShareCard
+          accounts={socialAccounts}
+          live={product.status === "ACTIVE" && product.visibility === "PUBLIC"}
+          posts={socialPosts}
+          productId={product.id}
         />
         <ProductStockHistory movements={stockMovements} productId={product.id} />
       </section>
