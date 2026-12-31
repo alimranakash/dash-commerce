@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { audienceRulesSchema, type AudienceRules } from "./audience.schema";
 import { campaignDueThresholdCents } from "./campaign-due";
+import { DUE_REMINDER_MESSAGES } from "./campaign-language";
 import { parseWallClock, type AutomationFrequency } from "./automation.schedule";
 
 export const AUTOMATION_FREQUENCIES = [
@@ -41,12 +42,12 @@ export type AutomationInput = z.infer<typeof automationSchema>;
 
 /**
  * The one-click starting point the feature exists for: everyone who still
- * owes, every three days, until they pay. English on purpose — a Bangla
- * message costs more than twice as much per customer (see `countSmsSegments`),
- * and the seller can rewrite it before switching it on.
+ * owes, every three days, until they pay. It opens in English because a Bangla
+ * message costs about twice as much per customer (see `countSmsSegments`); the
+ * form's language choice swaps in the Bangla one.
  */
 export const DUE_REMINDER_PRESET = {
-  body: "Dear {{name}}, you have a due of {{due_amount}} at {{store_name}}. Please pay it at your earliest convenience. Thank you.",
+  body: DUE_REMINDER_MESSAGES.en,
   frequency: "EVERY_3_DAYS",
   name: "Due reminder",
   rules: [{ minDue: 0, type: "has_due" }]

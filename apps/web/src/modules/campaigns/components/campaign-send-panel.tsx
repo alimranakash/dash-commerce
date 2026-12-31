@@ -24,6 +24,8 @@ type CampaignSendPanelProps = {
   scheduledAt: string | null;
   /** Null when the scheduler looks healthy; otherwise what is wrong with it. */
   schedulerWarning: string | null;
+  /** The store's timezone: a scheduled time is typed and shown on its clock. */
+  timeZone: string;
 };
 
 /** How often a running campaign asks for the next batch. */
@@ -36,7 +38,8 @@ export function CampaignSendPanel({
   initial,
   requiredSegments,
   scheduledAt,
-  schedulerWarning
+  schedulerWarning,
+  timeZone
 }: CampaignSendPanelProps) {
   const router = useRouter();
   const { openUpgrade } = useUpgradePrompt();
@@ -115,9 +118,11 @@ export function CampaignSendPanel({
   }
 
   function formatWhen(value: string) {
-    return new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(
-      new Date(value)
-    );
+    return new Intl.DateTimeFormat("en", {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone
+    }).format(new Date(value));
   }
 
   const attempted = progress.sent + progress.failed + progress.skipped + progress.blocked;
@@ -271,8 +276,9 @@ export function CampaignSendPanel({
           >
             Schedule
           </button>
-          {/* Said plainly rather than discovered at 9am: without something
-              calling the cron endpoint, a queued campaign just sits there. */}
+          <p className="m-0 text-xs text-[#85869a]">Your store&apos;s time ({timeZone}).</p>
+          {/* Said plainly rather than discovered at 9am: with no scheduler
+              running, a queued campaign just sits there. */}
           {schedulerWarning ? (
             <p className="m-0 text-xs text-[#8a6a1f]">{schedulerWarning}</p>
           ) : null}

@@ -7,9 +7,12 @@ import type { AudienceRules } from "../audience.schema";
 import type { AutomationActionState } from "../automation.actions";
 import { AUTOMATION_FREQUENCY_LABELS, type AutomationFrequency } from "../automation.schedule";
 import { AUTOMATION_FREQUENCIES } from "../automation.schema";
+import { MESSAGE_EXAMPLES } from "../campaign-language";
 import { CAMPAIGN_PLACEHOLDERS } from "../campaign-message";
 import { countSmsSegments } from "../campaign.schema";
 import { AudienceRuleBuilder } from "./audience-rule-builder";
+import { MessageLanguagePicker, useMessageLanguage } from "./message-language";
+import { CouponCodeNote, MessageStartPicker } from "./message-start-picker";
 import type {
   CampaignAudienceOption,
   CampaignCouponOption,
@@ -71,36 +74,16 @@ export function AutomationForm({
   const [body, setBody] = useState(automation.body);
   const [frequency, setFrequency] = useState<AutomationFrequency>(automation.frequency);
   const [enabled, setEnabled] = useState(automation.enabled);
-  const [templateId, setTemplateId] = useState("");
 
   const usingSavedAudience = audienceId !== CUSTOM_AUDIENCE;
   const selectedAudience = audiences.find((option) => option.id === audienceId);
   const { limit, segments, unicode } = countSmsSegments(body);
+  const language = useMessageLanguage(body, setBody);
   const quotesDue = body.includes("{{due_amount}}");
 
   useEffect(() => {
     openUpgrade(state.lockedFeature);
   }, [openUpgrade, state]);
-
-  function applyTemplate(id: string) {
-    setTemplateId(id);
-
-    const template = templates.find((option) => option.id === id);
-
-    if (!template) {
-      return;
-    }
-
-    if (
-      body.trim() &&
-      !window.confirm("Replace the message you have written with this template?")
-    ) {
-      setTemplateId("");
-      return;
-    }
-
-    setBody(template.body);
-  }
 
   return (
     <form action={formAction} className="grid gap-5">
@@ -159,22 +142,8 @@ export function AutomationForm({
               />
             </Field>
 
-            {templates.length > 0 ? (
-              <Field errors={state.fieldErrors} label="Start from a template" name="templateId">
-                <select
-                  className={inputClass}
-                  onChange={(event) => applyTemplate(event.target.value)}
-                  value={templateId}
-                >
-                  <option value="">Write from scratch</option>
-                  {templates.map((template) => (
-                    <option key={template.id} value={template.id}>
-                      {template.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            ) : null}
+            <MessageLanguagePicker language={language} />
+            <MessageStartPicker body={body} language={language} templates={templates} />
 
             <Field
               errors={state.fieldErrors}
@@ -186,7 +155,7 @@ export function AutomationForm({
                 className={`${inputClass} h-36 resize-y py-3`}
                 name="body"
                 onChange={(event) => setBody(event.target.value)}
-                placeholder="Dear {{name}}, you have a due of {{due_amount}} at {{store_name}}."
+                placeholder={MESSAGE_EXAMPLES.due[language.current]}
                 required
                 value={body}
               />
@@ -211,6 +180,8 @@ export function AutomationForm({
                 It only goes to customers who still owe: anyone who has paid by then is skipped.
               </p>
             ) : null}
+
+            <CouponCodeNote body={body} />
 
             <Field errors={state.fieldErrors} label="Attach a coupon" name="couponId">
               <select

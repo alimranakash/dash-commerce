@@ -12,7 +12,7 @@
 
 /* ---- Tailwind utilities ----------------------------------------------
    489 overrides derived from 504 colour utilities
-   found across 1114 source files. */
+   found across 1122 source files. */
 
 [data-theme="dark"] .divide-\[\#ececf5\] > :where(:not(:last-child)),
 [data-theme="dark"] .border-\[\#e6e6ee\],

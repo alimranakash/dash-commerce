@@ -1,17 +1,14 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
-import { runDueAutomations } from "../../../../modules/campaigns/automation.service";
-import {
-  recordSchedulerTick,
-  runDueCampaigns
-} from "../../../../modules/campaigns/campaign-delivery.service";
+import { runSchedulerTick } from "../../../../modules/campaigns/campaign-scheduler";
 
 /**
- * The campaign scheduler's entry point.
+ * The campaign scheduler's entry point from outside.
  *
- * Called on a timer by something outside the app — a systemd timer, a cron
- * line, or a platform scheduler — because this project runs no worker process
- * of its own. See `deploy/campaign-scheduler.md`.
+ * Optional: in production the server runs the same tick on its own timer (see
+ * `campaign-scheduler.ts`). This is for a deployment that switches that off and
+ * uses a systemd timer, a cron line or a platform scheduler instead, and for
+ * running one tick by hand. See `deploy/campaign-scheduler.md`.
  *
  * Each call starts campaigns whose scheduled time has arrived and advances the
  * ones already sending, then returns within its time budget so the next call
@@ -45,7 +42,7 @@ async function handle(request: NextRequest) {
   const expected = process.env.CRON_SECRET?.trim();
 
   if (!expected) {
-    console.warn("[cron] CRON_SECRET is not set — the campaign scheduler is disabled.");
+    console.warn("[cron] CRON_SECRET is not set — this endpoint is disabled.");
 
     return NextResponse.json({ error: "scheduler disabled" }, { status: 503 });
   }
@@ -54,36 +51,8 @@ async function handle(request: NextRequest) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
 
-  // Recorded on a successfully authenticated call, before the sweep runs: the
-  // question it answers is "is a scheduler wired up and reaching us", which is
-  // true even on a tick that finds nothing to do or fails part-way.
-  recordSchedulerTick();
-
   try {
-    // SMS automations first: a run that comes due turns into an ordinary
-    // SENDING campaign, which the campaign sweep below then starts sending on
-    // this same tick.
-    const automations = await runDueAutomations();
-
-    if (automations.started.length > 0 || automations.skipped > 0) {
-      console.info(
-        `[cron] automations: ${automations.started.length} runs started, ${automations.skipped} came due and sent nothing`
-      );
-    }
-
-    const result = await runDueCampaigns({
-      // Kept under `maxDuration` so a sweep returns a result rather than being
-      // cut off mid-batch by the platform.
-      budgetMs: 40_000
-    });
-
-    if (result.promoted.length > 0 || result.batches > 0) {
-      console.info(
-        `[cron] campaigns: promoted ${result.promoted.length}, ${result.batches} batches, ${result.attempted} messages attempted, ${result.completed.length} finished${result.truncated ? " (budget reached, more pending)" : ""}`
-      );
-    }
-
-    return NextResponse.json({ automations, ok: true, ...result });
+    return NextResponse.json({ ok: true, ...(await runSchedulerTick()) });
   } catch (error) {
     // Logged loudly and answered with a 500: a scheduler that silently returns
     // 200 while failing is one nobody notices has stopped working.

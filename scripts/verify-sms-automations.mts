@@ -15,6 +15,11 @@
  *   written in GSM-7 so an English reminder stays one segment;
  * - an automation whose audience disappeared resolves to nobody, never to
  *   every customer, and a message quoting the due only goes to debtors;
+ * - a message is Bangla or English by what is written in it, the due reminder
+ *   exists in both, and the amount and a missing name follow the message;
+ * - the server sends on its own timer in production and never in development,
+ *   a page says so when nothing is sending, and what is hours late is skipped
+ *   or held for a person rather than sent;
  * - the wiring: the sender re-checks each due before sending, the scheduler
  *   claims a run before running it and runs automations before campaigns, the
  *   plan and the SMS master switch are re-read on every run, switching on is
@@ -48,11 +53,31 @@ import {
 } from "../apps/web/src/modules/campaigns/automation.schema";
 import {
   campaignDueThresholdCents,
+  formatBanglaAmount,
   formatDueAmount,
+  formatDueAmountFor,
   moneyCents,
   outstandingSaleWhere
 } from "../apps/web/src/modules/campaigns/campaign-due";
-import { renderCampaignBody } from "../apps/web/src/modules/campaigns/campaign-message";
+import {
+  DUE_REMINDER_MESSAGES,
+  MESSAGE_EXAMPLES,
+  messageLanguage
+} from "../apps/web/src/modules/campaigns/campaign-language";
+import {
+  isOwnMessage,
+  messageInLanguage,
+  needsCoupon,
+  READY_MESSAGES
+} from "../apps/web/src/modules/campaigns/campaign-ready-messages";
+import {
+  schedulerAllowed,
+  schedulerWarning
+} from "../apps/web/src/modules/campaigns/campaign-scheduler.health";
+import {
+  findCampaignPlaceholders,
+  renderCampaignBody
+} from "../apps/web/src/modules/campaigns/campaign-message";
 import { countSmsSegments } from "../apps/web/src/modules/campaigns/campaign.schema";
 
 let failures = 0;
@@ -451,12 +476,184 @@ const at = (iso: string) => new Date(iso);
 }
 
 {
+  section("Bangla or English");
+  same("Bangla words make it Bangla", messageLanguage("প্রিয় {{name}}, Worzen"), "bn");
+  same("Latin words make it English", messageLanguage("Dear {{name}}"), "en");
+  same("placeholders alone decide nothing", messageLanguage("{{name}} {{due_amount}} 20%"), null);
+  same("an empty box decides nothing", messageLanguage(""), null);
+
+  for (const language of ["bn", "en"] as const) {
+    same(
+      `the ${language} reminder reads as ${language}`,
+      messageLanguage(DUE_REMINDER_MESSAGES[language]),
+      language
+    );
+    same(
+      `…and names the customer, the shop and the due`,
+      findCampaignPlaceholders(DUE_REMINDER_MESSAGES[language]).sort(),
+      ["due_amount", "name", "store_name"]
+    );
+    same(
+      `the ${language} example is in its own language`,
+      messageLanguage(MESSAGE_EXAMPLES.offer[language]),
+      language
+    );
+  }
+
+  same(
+    "switching a due reminder to Bangla swaps in the Bangla one",
+    messageInLanguage(DUE_REMINDER_MESSAGES.en, "bn"),
+    DUE_REMINDER_MESSAGES.bn
+  );
+  same("…and back", messageInLanguage(DUE_REMINDER_MESSAGES.bn, "en"), DUE_REMINDER_MESSAGES.en);
+  same("any other message is not guessed at", messageInLanguage("Eid sale!", "bn"), "");
+  same("a Bangla due", formatBanglaAmount(125_000, "BDT"), "১,২৫০ টাকা");
+  same("…with paisa", formatBanglaAmount(125_050, "bdt"), "১,২৫০.৫০ টাকা");
+  same("…in another currency keeps its code", formatBanglaAmount(9_900, "usd"), "৯৯ USD");
+  same(
+    "a Bangla message quotes the Bangla amount",
+    formatDueAmountFor(DUE_REMINDER_MESSAGES.bn, 125_000, "BDT"),
+    "১,২৫০ টাকা"
+  );
+  same(
+    "an English one keeps the GSM-7 amount",
+    formatDueAmountFor(DUE_REMINDER_MESSAGES.en, 125_000, "BDT"),
+    "BDT 1,250"
+  );
+  same(
+    "a missing name is গ্রাহক in Bangla",
+    renderCampaignBody("প্রিয় {{name}},", { storeName: "Worzen" }),
+    "প্রিয় গ্রাহক,"
+  );
+  same(
+    "…and there in English",
+    renderCampaignBody("Hi {{name}},", { storeName: "Worzen" }),
+    "Hi there,"
+  );
+
+  const bangla = renderCampaignBody(DUE_REMINDER_MESSAGES.bn, {
+    dueAmount: formatBanglaAmount(1_250_000, "BDT"),
+    name: "Mohammad Rahim",
+    storeName: "Worzen Fashion House"
+  });
+
+  same("a realistic Bangla reminder fits two segments", countSmsSegments(bangla).segments, 2);
+}
+
+{
+  section("ready messages");
+  check(
+    "every ready message has its own id",
+    new Set(READY_MESSAGES.map((message) => message.id)).size === READY_MESSAGES.length
+  );
+
+  for (const { id, text } of READY_MESSAGES) {
+    const render = (body: string) =>
+      countSmsSegments(
+        renderCampaignBody(body, {
+          couponCode: "SPECIAL20",
+          name: "Mohammad Rahim",
+          storeName: "Worzen Fashion House"
+        })
+      );
+
+    check(
+      `${id}: each language is written in its own script`,
+      messageLanguage(text.bn) === "bn" && messageLanguage(text.en) === "en"
+    );
+    same(
+      `${id}: both languages fill in the same things`,
+      findCampaignPlaceholders(text.bn).sort(),
+      findCampaignPlaceholders(text.en).sort()
+    );
+    check(
+      `${id}: English fits one SMS and Bangla two`,
+      render(text.en).segments === 1 && !render(text.en).unicode && render(text.bn).segments <= 2,
+      `${render(text.en).segments} and ${render(text.bn).segments}`
+    );
+    check(
+      `${id}: no figure is promised that the seller did not set`,
+      !/[0-9০-৯%]/.test(text.bn + text.en)
+    );
+    check(
+      `${id}: a discount always comes from an attached coupon`,
+      /ছাড়|discount/.test(text.bn + text.en) === needsCoupon(text.bn)
+    );
+    check(
+      `${id}: switching language swaps in its translation, and back`,
+      messageInLanguage(text.en, "bn") === text.bn && messageInLanguage(text.bn, "en") === text.en
+    );
+  }
+
+  check(
+    "an unedited ready message can be replaced freely",
+    !isOwnMessage(READY_MESSAGES[0]!.text.bn)
+  );
+  check("an edited one is the seller's own", isOwnMessage(READY_MESSAGES[0]!.text.bn + " আজই"));
+  check("an empty box holds nothing to lose", !isOwnMessage("  "));
+}
+
+{
+  section("the scheduler");
+  check("a production server sends on its own", schedulerAllowed({ NODE_ENV: "production" }));
+  check("a development one never does", !schedulerAllowed({ NODE_ENV: "development" }));
+  check("nor one with no NODE_ENV", !schedulerAllowed({}));
+  check(
+    "nor a build",
+    !schedulerAllowed({ NEXT_PHASE: "phase-production-build", NODE_ENV: "production" })
+  );
+  check(
+    "CAMPAIGN_SCHEDULER=off switches it off",
+    !schedulerAllowed({ CAMPAIGN_SCHEDULER: " Off ", NODE_ENV: "production" })
+  );
+
+  const now = at("2026-12-31T10:00:00Z");
+  const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000);
+
+  same(
+    "no warning while it ticks",
+    schedulerWarning("campaign", { lastTickAt: ago(1), started: true }, now),
+    null
+  );
+  same(
+    "…nor in the seconds before its first tick",
+    schedulerWarning("campaign", { lastTickAt: null, started: true }, now),
+    null
+  );
+  same(
+    "…nor when an outside timer drives it",
+    schedulerWarning("automations", { lastTickAt: ago(1), started: false }, now),
+    null
+  );
+  check(
+    "a server where nothing sends says so",
+    schedulerWarning("campaign", { lastTickAt: null, started: false }, now) !== null
+  );
+  check(
+    "…and one whose timer stopped",
+    schedulerWarning("automations", { lastTickAt: ago(11), started: true }, now) !== null
+  );
+  check(
+    "a seller is never shown a server setting's name",
+    (["automations", "campaign"] as const).every(
+      (what) =>
+        !/CRON_SECRET|deploy\//.test(
+          schedulerWarning(what, { lastTickAt: null, started: false }, now) ?? ""
+        )
+    )
+  );
+}
+
+{
   section("wiring");
   const delivery = read("apps/web/src/modules/campaigns/campaign-delivery.service.ts");
   const service = read("apps/web/src/modules/campaigns/automation.service.ts");
   const repository = read("apps/web/src/modules/campaigns/automation.repository.ts");
   const actions = read("apps/web/src/modules/campaigns/automation.actions.ts");
   const cron = read("apps/web/src/app/api/cron/campaigns/route.ts");
+  const scheduler = read("apps/web/src/modules/campaigns/campaign-scheduler.ts");
+  const instrumentation = read("apps/web/src/instrumentation.ts");
+  const campaignActions = read("apps/web/src/modules/campaigns/campaign.actions.ts");
   const compiler = read("apps/web/src/modules/campaigns/audience.compiler.ts");
   const schema = read("packages/db/prisma/schema.prisma");
   const nav = read("apps/web/src/components/dashboard/dashboard-nav.tsx");
@@ -474,9 +671,50 @@ const at = (iso: string) => new Date(iso);
   );
   check(
     "the scheduler runs automations before campaigns, so a run sends on its own tick",
-    cron.indexOf("runDueAutomations()") > 0 &&
-      cron.indexOf("runDueAutomations()") < cron.indexOf("runDueCampaigns(")
+    scheduler.indexOf("runDueAutomations()") > 0 &&
+      scheduler.indexOf("runDueAutomations()") < scheduler.indexOf("runDueCampaigns(")
   );
+
+  check(
+    "the server's own timer and the cron endpoint run the same tick",
+    cron.includes("await runSchedulerTick()") && scheduler.includes("(await runSchedulerTick())")
+  );
+  check(
+    "the cron endpoint checks its secret before it does anything",
+    cron.indexOf("matchesSecret(readSecret(request), expected)") > 0 &&
+      cron.indexOf("matchesSecret(readSecret(request), expected)") <
+        cron.indexOf("await runSchedulerTick()")
+  );
+  check(
+    "the timer is started only where it is allowed",
+    instrumentation.indexOf("!schedulerAllowed(process.env)") > 0 &&
+      instrumentation.indexOf("!schedulerAllowed(process.env)") <
+        instrumentation.indexOf("startCampaignScheduler();")
+  );
+  check(
+    "a campaign hours late is held before anything is started",
+    delivery.indexOf("await holdLateCampaigns(now)") > 0 &&
+      delivery.indexOf("await holdLateCampaigns(now)") <
+        delivery.indexOf("await promoteDueCampaigns(now)")
+  );
+  check(
+    "the sender writes the due in the message's language",
+    delivery.includes("formatDueAmountFor(campaign.body,")
+  );
+  check(
+    "a scheduled time is read on the store's clock, not the server's",
+    campaignActions.includes("wallClockToInstant(wall, receiptTimeZone(store.timezone))") &&
+      !campaignActions.includes("new Date(scheduledAt)")
+  );
+
+  for (const form of ["automation-form", "campaign-form", "template-form"]) {
+    check(
+      `the ${form} offers the language`,
+      read(`apps/web/src/modules/campaigns/components/${form}.tsx`).includes(
+        "<MessageLanguagePicker"
+      )
+    );
+  }
 
   const sweep = service.slice(service.indexOf("export async function runDueAutomations"));
 
@@ -484,6 +722,11 @@ const at = (iso: string) => new Date(iso);
     "a run is claimed before it runs, so it can never send twice",
     sweep.indexOf("claimAutomationRun(") > 0 &&
       sweep.indexOf("claimAutomationRun(") < sweep.indexOf("runAutomationOnce(")
+  );
+  check(
+    "a run hours late is skipped after it is claimed, not sent",
+    sweep.indexOf("LATE_SEND_LIMIT_MS)") > sweep.indexOf("claimAutomationRun(") &&
+      sweep.indexOf("LATE_SEND_LIMIT_MS)") < sweep.indexOf("runAutomationOnce(")
   );
   check("the claim is conditional on the run it read", /nextRunAt: dueAt/.test(repository));
   check(

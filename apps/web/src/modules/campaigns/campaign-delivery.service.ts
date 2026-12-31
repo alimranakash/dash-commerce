@@ -5,7 +5,7 @@ import { sendSms } from "../notifications/notifications.service";
 import { resolveCampaignRules } from "./audience.schema";
 import {
   campaignDueThresholdCents,
-  formatDueAmount,
+  formatDueAmountFor,
   moneyCents,
   outstandingSaleWhere
 } from "./campaign-due";
@@ -116,7 +116,10 @@ export async function runCampaignBatch(
 
     const message = renderCampaignBody(campaign.body, {
       couponCode: campaign.coupon?.code ?? null,
-      dueAmount: dueThreshold === null ? null : formatDueAmount(dueCents, campaign.store.currency),
+      dueAmount:
+        dueThreshold === null
+          ? null
+          : formatDueAmountFor(campaign.body, dueCents, campaign.store.currency),
       name: recipient.name,
       storeName: campaign.store.name
     });
@@ -351,37 +354,22 @@ function emptyResult(status: string, done = false): CampaignBatchResult {
 /* -------------------------------------------------------------------------- */
 
 /**
- * When a scheduler last called in.
+ * How late a scheduled message may still go out on its own.
  *
- * A set `CRON_SECRET` only means someone intended to run a scheduler; it says
- * nothing about whether one is actually running. The difference matters because
- * the failure it hides is silent — a timer that was never enabled, or that broke
- * three weeks ago, looks exactly like a working one until a campaign quietly
- * fails to go out overnight.
- *
- * Deliberately in memory. It is a liveness hint, not a record, and it costs
- * nothing to be wrong for the first minute after a restart. On a deployment
- * running several instances each would have its own view — this project runs one
- * (see `deploy/dash-web.service`).
+ * Long enough for a restart or a short outage; short enough that a server back
+ * after a day, or one whose scheduler has only now been switched on, does not
+ * text customers at midnight about an offer that ended last week.
  */
-let lastSchedulerTickAt: Date | null = null;
+export const LATE_SEND_LIMIT_MS = 2 * 60 * 60 * 1000;
 
-export function recordSchedulerTick() {
-  lastSchedulerTickAt = new Date();
-}
-
-export function getSchedulerHealth(staleAfterMs = 10 * 60 * 1000) {
-  return {
-    configured: Boolean(process.env.CRON_SECRET?.trim()),
-    lastTickAt: lastSchedulerTickAt,
-    seenRecently:
-      lastSchedulerTickAt !== null && Date.now() - lastSchedulerTickAt.getTime() < staleAfterMs
-  };
-}
+/** How long a half-sent campaign may sit untouched before a person has to resume it. */
+const STALLED_SEND_LIMIT_MS = 24 * 60 * 60 * 1000;
 
 export type CampaignSweepResult = {
   /** Campaigns that finished during this sweep. */
   completed: string[];
+  /** Campaigns too late to send on their own, paused for a person to decide. */
+  held: number;
   /** Batches run across all campaigns. */
   batches: number;
   /** Scheduled campaigns whose time had come. */
@@ -425,11 +413,14 @@ export async function runDueCampaigns(options: SweepOptions = {}): Promise<Campa
     attempted: 0,
     batches: 0,
     completed: [],
+    held: 0,
     promoted: [],
     recovered: 0,
     truncated: false
   };
 
+  // Before promoting: what is too late to send must not be started first.
+  result.held = await holdLateCampaigns(now);
   result.promoted = await promoteDueCampaigns(now);
 
   const running = await prisma.campaign.findMany({
@@ -476,6 +467,40 @@ export async function runDueCampaigns(options: SweepOptions = {}): Promise<Campa
   }
 
   return result;
+}
+
+/**
+ * Pauses what should have gone out long ago, saying why, so sending it late is
+ * the seller's decision: Resume sends it, and Cancel drops it.
+ */
+async function holdLateCampaigns(now: Date) {
+  const [missed, stalled] = await Promise.all([
+    prisma.campaign.updateMany({
+      where: {
+        scheduledAt: { lt: new Date(now.getTime() - LATE_SEND_LIMIT_MS) },
+        status: "SCHEDULED"
+      },
+      data: {
+        errorMessage:
+          "This campaign was not sent at its scheduled time because automatic sending was not running. Press Resume sending to send it now, or cancel it.",
+        status: "PAUSED"
+      }
+    }),
+    prisma.campaign.updateMany({
+      // Every batch writes the counters, so `updatedAt` is when it last moved.
+      where: {
+        status: "SENDING",
+        updatedAt: { lt: new Date(now.getTime() - STALLED_SEND_LIMIT_MS) }
+      },
+      data: {
+        errorMessage:
+          "Sending stopped part-way more than a day ago. Press Resume sending to message the customers it has not reached, or cancel it.",
+        status: "PAUSED"
+      }
+    })
+  ]);
+
+  return missed.count + stalled.count;
 }
 
 /**

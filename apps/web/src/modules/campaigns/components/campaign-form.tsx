@@ -4,8 +4,11 @@ import Link from "next/link";
 import { useActionState, useEffect, useState, type ReactNode } from "react";
 import { useUpgradePrompt } from "../../billing/components/plan-upgrade-provider";
 import { AudienceRuleBuilder } from "./audience-rule-builder";
+import { MessageLanguagePicker, useMessageLanguage } from "./message-language";
+import { CouponCodeNote, MessageStartPicker } from "./message-start-picker";
 import type { CampaignActionState } from "../campaign.actions";
 import { countSmsSegments } from "../campaign.schema";
+import { MESSAGE_EXAMPLES } from "../campaign-language";
 import { CAMPAIGN_PLACEHOLDERS } from "../campaign-message";
 import type { AudienceRules } from "../audience.schema";
 
@@ -64,37 +67,15 @@ export function CampaignForm({
   const { openUpgrade } = useUpgradePrompt();
   const [audienceId, setAudienceId] = useState(campaign?.audienceId ?? CUSTOM_AUDIENCE);
   const [body, setBody] = useState(campaign?.body ?? "");
-  const [templateId, setTemplateId] = useState("");
 
   const usingSavedAudience = audienceId !== CUSTOM_AUDIENCE;
   const { limit, segments, unicode } = countSmsSegments(body);
+  const language = useMessageLanguage(body, setBody);
   const selectedAudience = audiences.find((option) => option.id === audienceId);
 
   useEffect(() => {
     openUpgrade(state.lockedFeature);
   }, [openUpgrade, state]);
-
-  /**
-   * Templates are copied, not linked. Editing a template later must not rewrite
-   * the message of a campaign already written from it — least of all one that
-   * has already gone out.
-   */
-  function applyTemplate(id: string) {
-    setTemplateId(id);
-
-    const template = templates.find((option) => option.id === id);
-
-    if (!template) {
-      return;
-    }
-
-    if (body.trim() && !window.confirm("Replace the message you have written with this template?")) {
-      setTemplateId("");
-      return;
-    }
-
-    setBody(template.body);
-  }
 
   return (
     <form action={formAction} className="grid gap-5">
@@ -143,22 +124,12 @@ export function CampaignForm({
               />
             </Field>
 
-            {templates.length > 0 ? (
-              <Field errors={state.fieldErrors} label="Start from a template" name="templateId">
-                <select
-                  className={inputClass}
-                  onChange={(event) => applyTemplate(event.target.value)}
-                  value={templateId}
-                >
-                  <option value="">Write from scratch</option>
-                  {templates.map((template) => (
-                    <option key={template.id} value={template.id}>
-                      {template.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            ) : null}
+            <MessageLanguagePicker language={language} />
+            <MessageStartPicker
+              body={body}
+              language={language}
+              templates={templates}
+            />
 
             <Field
               errors={state.fieldErrors}
@@ -170,7 +141,7 @@ export function CampaignForm({
                 className={`${inputClass} h-36 resize-y py-3`}
                 name="body"
                 onChange={(event) => setBody(event.target.value)}
-                placeholder="Hi {{name}}, use code {{coupon_code}} for 20% off this week."
+                placeholder={MESSAGE_EXAMPLES.offer[language.current]}
                 required
                 value={body}
               />
@@ -188,6 +159,8 @@ export function CampaignForm({
                 </button>
               ))}
             </div>
+
+            <CouponCodeNote body={body} />
 
             <Field errors={state.fieldErrors} label="Attach a coupon" name="couponId">
               <select className={inputClass} defaultValue={campaign?.couponId ?? ""} name="couponId">

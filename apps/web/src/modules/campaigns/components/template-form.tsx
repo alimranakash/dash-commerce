@@ -4,8 +4,11 @@ import Link from "next/link";
 import { useActionState, useEffect, useState, type ReactNode } from "react";
 import { useUpgradePrompt } from "../../billing/components/plan-upgrade-provider";
 import { countSmsSegments } from "../campaign.schema";
+import { MESSAGE_EXAMPLES } from "../campaign-language";
 import { CAMPAIGN_PLACEHOLDERS } from "../campaign-message";
 import type { MarketingActionState } from "../audience.actions";
+import { MessageLanguagePicker, useMessageLanguage } from "./message-language";
+import { MessageStartPicker } from "./message-start-picker";
 
 export type TemplateFormValue = {
   body?: string;
@@ -32,6 +35,7 @@ export function TemplateForm({ action, cancelHref, heading, template }: Template
   }, [openUpgrade, state]);
   const [body, setBody] = useState(template?.body ?? "");
   const { limit, segments, unicode } = countSmsSegments(body);
+  const language = useMessageLanguage(body, setBody);
 
   return (
     <form action={formAction} className="grid max-w-2xl gap-5">
@@ -75,6 +79,9 @@ export function TemplateForm({ action, cancelHref, heading, template }: Template
               type="text"
             />
           </Field>
+          <MessageLanguagePicker language={language} />
+          <MessageStartPicker body={body} language={language} />
+
           <Field
             errors={state.fieldErrors}
             hint={`${body.length} characters · ${segments} SMS ${segments === 1 ? "segment" : "segments"}${unicode ? ` · non-Latin text, ${limit} per segment` : ""}`}
@@ -85,7 +92,7 @@ export function TemplateForm({ action, cancelHref, heading, template }: Template
               className={`${inputClass} h-40 resize-y py-3`}
               name="body"
               onChange={(event) => setBody(event.target.value)}
-              placeholder="Hi {{name}}, use code {{coupon_code}} for 20% off this week."
+              placeholder={MESSAGE_EXAMPLES.offer[language.current]}
               required
               value={body}
             />

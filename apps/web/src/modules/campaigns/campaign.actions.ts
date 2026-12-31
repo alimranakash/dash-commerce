@@ -5,8 +5,10 @@ import { redirect } from "next/navigation";
 import { ZodError } from "zod";
 import { PlanFeatureError, requirePlanFeature } from "../billing/subscription-limits";
 import type { PlanFeatureKey } from "../billing/plan-features";
+import { receiptTimeZone } from "../sales/sale-receipt";
 import { requireStore } from "../stores/queries";
 import { audienceRulesSchema, type AudienceRules } from "./audience.schema";
+import { parseWallClock, wallClockToInstant } from "./automation.schedule";
 import { recoverStalledRecipients, runCampaignBatch } from "./campaign-delivery.service";
 import { getCampaignRecipientCounts } from "./campaign.repository";
 import {
@@ -207,7 +209,20 @@ export async function scheduleCampaignAction(
     }
 
     await requirePlanFeature(store.id, featureForChannel(campaign.channel));
-    await scheduleCampaign(store.id, campaignId, new Date(scheduledAt));
+
+    // Read on the store's clock, never the server's: the VPS runs in UTC, where
+    // a seller's 10:00 would otherwise go out at 16:00 in Dhaka.
+    const wall = parseWallClock(scheduledAt);
+
+    if (!wall) {
+      return { message: "That is not a valid date and time.", status: "error" };
+    }
+
+    await scheduleCampaign(
+      store.id,
+      campaignId,
+      wallClockToInstant(wall, receiptTimeZone(store.timezone))
+    );
   } catch (error) {
     return campaignErrorState(error);
   }

@@ -26,7 +26,7 @@ import {
   parseWallClock,
   wallClockToInstant
 } from "./automation.schedule";
-import { checkCampaignAllowance } from "./campaign-delivery.service";
+import { checkCampaignAllowance, LATE_SEND_LIMIT_MS } from "./campaign-delivery.service";
 import { findUnfillablePlaceholders } from "./campaign-message";
 import {
   createCampaignRecord,
@@ -156,13 +156,15 @@ export type AutomationSweepResult = {
 
 /**
  * Starts every automation whose time has come. Called by the scheduler
- * (`/api/cron/campaigns`) just before it advances running campaigns, so a run
+ * (`runSchedulerTick`) just before it advances running campaigns, so a run
  * started here begins sending on the same tick.
  *
  * Each due automation is claimed by moving its `nextRunAt` to the next run
  * still ahead *before* anything is sent, so a run that fails, a slow tick
  * overlapping the next one, or a server that was down for a week can never
  * make one automation send twice — at worst a run is skipped, never doubled.
+ * A run more than `LATE_SEND_LIMIT_MS` late is one of those: it is claimed and
+ * noted, and the next one goes out on its own day.
  */
 export async function runDueAutomations(
   now = new Date(),
@@ -185,6 +187,16 @@ export async function runDueAutomations(
     );
 
     if (!claimed) {
+      continue;
+    }
+
+    if (now.getTime() - automation.nextRunAt.getTime() > LATE_SEND_LIMIT_MS) {
+      await recordAutomationRun(
+        automation.id,
+        now,
+        "Skipped: automatic sending was not running when this was due. The next one goes out on schedule."
+      );
+      result.skipped += 1;
       continue;
     }
 

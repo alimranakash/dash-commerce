@@ -3,6 +3,7 @@ import { CampaignForm } from "../../../../../modules/campaigns/components/campai
 import { createCampaignFormAction } from "../../../../../modules/campaigns/campaign.actions";
 import { listAudiences } from "../../../../../modules/campaigns/audience.service";
 import { DUE_REMINDER_PRESET } from "../../../../../modules/campaigns/automation.schema";
+import { findReadyMessage } from "../../../../../modules/campaigns/campaign-ready-messages";
 import { listTemplates } from "../../../../../modules/campaigns/template.service";
 import { listCoupons } from "../../../../../modules/coupons/coupon.service";
 import { requireStore } from "../../../../../modules/stores/queries";
@@ -26,6 +27,8 @@ export default async function CreateCampaignPage({ searchParams }: CreateCampaig
   // "Message everyone who owes, once, now": the due reminder's message and
   // segment, as a draft the seller reads before anything is sent.
   const duePreset = params.preset === "due";
+  // "Use in বাংলা" on the Templates page: a ready message, in that language.
+  const ready = typeof params.ready === "string" ? findReadyMessage(params.ready) : null;
 
   return (
     <DashboardShell storeSlug={store.slug}>
@@ -45,7 +48,14 @@ export default async function CreateCampaignPage({ searchParams }: CreateCampaig
                   rules: [...DUE_REMINDER_PRESET.rules]
                 }
               }
-            : {})}
+            : ready
+              ? {
+                  campaign: {
+                    body: ready.text[params.lang === "en" ? "en" : "bn"],
+                    name: ready.label
+                  }
+                }
+              : {})}
           cancelHref="/dashboard/marketing/campaigns"
           coupons={usable.map((coupon) => ({ code: coupon.code, id: coupon.id }))}
           currency={store.currency}

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { DashboardShell } from "../../../../components/dashboard/dashboard-shell";
 import { FeatureGate } from "../../../../modules/billing/components/feature-gate";
 import { MarketingRowActions } from "../../../../modules/campaigns/components/marketing-row-actions";
+import { ReadyMessageList } from "../../../../modules/campaigns/components/ready-message-list";
 import { listTemplates } from "../../../../modules/campaigns/template.service";
 import { requireStore } from "../../../../modules/stores/queries";
 
@@ -36,13 +37,17 @@ export default async function TemplatesPage({ searchParams }: TemplatesPageProps
           </Link>
         </div>
 
+        <ReadyMessageList />
+
         <section className="flex min-h-[480px] flex-col rounded-xl border border-[#ececf5] bg-white px-6 py-6 shadow-[0_8px_24px_rgba(62,54,114,0.04)]">
           {templates.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center px-4 py-16 text-center">
               <div className="mb-6 grid h-28 w-28 place-items-center rounded-2xl bg-[#f3efff] text-[#7950f2]">
                 <FileText aria-hidden="true" className="h-14 w-14" />
               </div>
-              <h2 className="m-0 text-xl font-semibold text-[#20212a]">No templates yet</h2>
+              <h2 className="m-0 text-xl font-semibold text-[#20212a]">
+                No templates of your own yet
+              </h2>
               <p className="mt-4 max-w-sm text-sm leading-6 text-[#85869a]">
                 Save messages you send often so you are not retyping them — and not re-counting the
                 SMS segments every time.

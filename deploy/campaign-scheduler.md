@@ -1,42 +1,55 @@
 # Campaign scheduler
 
-Marketing campaigns send in batches. Something has to ask for the next batch on a
-timer, because this project runs no worker process — `apps/worker` is a
-placeholder. That something calls one endpoint:
+Marketing campaigns send in batches, and something has to ask for the next batch
+on a timer. **In production the web server does this itself**, every minute, so
+there is nothing to set up: [instrumentation.ts](../apps/web/src/instrumentation.ts)
+starts it when `dash-web` starts. It starts scheduled campaigns, advances the ones
+already sending, and starts SMS automations (the due reminder among them).
+
+Check it after a deploy:
+
+```bash
+journalctl -u dash-web | grep '\[scheduler\]' | tail
+```
+
+`sending scheduled campaigns and SMS automations every minute` means it is running.
+The campaign and automation pages show a warning when nothing has run for ten
+minutes.
+
+- **It never runs in development.** `next dev` is often pointed at a database with
+  a live SMS gateway, and starting it must not text customers.
+- **`CAMPAIGN_SCHEDULER=off`** in `.env` switches it off, for a second server on
+  the same database or one driven from outside (below).
+- **What is late is not sent on its own.** An automation run more than two hours
+  late is skipped, and the next one goes out on its day. A campaign more than two
+  hours past its time, or stuck half-sent for a day, is paused with the reason on
+  it, and the seller presses Resume or cancels it.
+
+## Driving it from outside (optional)
+
+One endpoint runs the same tick:
 
 ```
 POST /api/cron/campaigns
 Authorization: Bearer $CRON_SECRET
 ```
 
-Each call starts campaigns whose scheduled time has arrived, advances the ones
-already sending, and returns within about 45 seconds. Calling it when nothing is
-due does nothing, so erring towards calling it often is safe.
+It returns within about 45 seconds and does nothing when nothing is due. Running
+it alongside the built-in timer is safe. It is the way to run one tick by hand on
+a development machine, where it sends real SMS if a gateway is configured.
 
-**Without this, scheduled campaigns never send.** They sit in `SCHEDULED` until
-someone opens the campaign page, which drives batches from the browser instead.
-The campaign detail page says so when `CRON_SECRET` is unset.
-
-**SMS automations depend on it entirely.** Marketing > SMS Automations (the due
-reminder among them) start each run from this same endpoint, just before it
-advances campaigns, and no page can start one instead. Without the timer they
-never send, and the Automations page says so whenever one is switched on. A run
-the server missed while it was down is skipped, not sent late.
-
-## 1. Set the secret
+### Set the secret
 
 ```bash
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
 Put it in the repo-root `.env` as `CRON_SECRET=…` and restart the app. While it
-is unset the endpoint answers `503` and refuses to do anything — an
+is unset the endpoint (not the built-in timer) answers `503` and refuses to do anything — an
 unauthenticated way to make a server send thousands of SMS is not something to
 leave open by forgetting a variable.
 
-## 2. Run it on a timer
-
-### systemd (recommended alongside `dash-web.service`)
+### systemd
 
 `/etc/systemd/system/dash-campaigns.service`:
 
@@ -109,5 +122,5 @@ well as `POST`, because several hosted schedulers can only issue one.
 - **The endpoint is internal.** Reach it on `127.0.0.1`. `deploy/Caddyfile`
   already blocks `/api/domains/authorize` from the outside; add
   `/api/cron/campaigns` to that same block if the app is ever exposed directly.
-- **Check it is working:** `journalctl -u dash-campaigns -n 20`, or look for
-  `[cron] campaigns:` lines in `journalctl -u dash-web`.
+- **Check an outside timer is working:** `journalctl -u dash-campaigns -n 20`, or
+  look for `[scheduler] campaigns:` lines in `journalctl -u dash-web`.

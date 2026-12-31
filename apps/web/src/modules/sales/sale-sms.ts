@@ -1,4 +1,4 @@
-import { formatDueAmount } from "../campaigns/campaign-due";
+import { formatBanglaAmount, formatDueAmount, formatDueAmountFor } from "../campaigns/campaign-due";
 import type { SaleStatus } from "./sale.schema";
 
 /**
@@ -54,18 +54,6 @@ function oneMessage(friendly: string, compact: string) {
   return friendly.length <= SALE_SMS_SEGMENT ? friendly : compact;
 }
 
-/** "১,৫০০ টাকা", with paisa only when there are some. */
-function banglaMoney(cents: number, currency: string) {
-  const digits = cents % 100 === 0 ? 0 : 2;
-  const amount = new Intl.NumberFormat("bn-BD", {
-    maximumFractionDigits: digits,
-    minimumFractionDigits: digits
-  }).format(cents / 100);
-  const code = currency.trim().toUpperCase() || "BDT";
-
-  return `${amount} ${code === "BDT" ? "টাকা" : code}`;
-}
-
 /**
  * The receipt, in Bangla and without the sale number, which means nothing to a
  * customer. What was paid is named only when something was, and what is due
@@ -84,7 +72,7 @@ export function saleCompleteSms(input: {
   storeName: string;
   totalCents: number;
 }) {
-  const money = (cents: number) => banglaMoney(cents, input.currency);
+  const money = (cents: number) => formatBanglaAmount(cents, input.currency);
   const lines = [`মোট বিল: ${money(input.totalCents)}`];
 
   if (input.dueCents > 0) {
@@ -160,7 +148,7 @@ export function saleReceiptSms(
     return saleCompleteSms(input);
   }
 
-  const money = /[\u0980-\u09ff]/.test(template) ? banglaMoney : formatDueAmount;
+  const money = (cents: number, currency: string) => formatDueAmountFor(template, cents, currency);
   const values: Record<string, string> = {
     due: money(Math.max(input.dueCents, 0), input.currency),
     name: input.customerName.replace(/\s+/g, " ").trim(),

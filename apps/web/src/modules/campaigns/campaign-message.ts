@@ -1,3 +1,5 @@
+import { isBanglaText } from "./campaign-language";
+
 /**
  * Placeholder substitution for campaign bodies.
  *
@@ -43,7 +45,7 @@ export function renderCampaignBody(body: string, context: CampaignRenderContext)
       case "name":
         // Falls back rather than leaving "Hi ," — a campaign should not look
         // broken because one customer was saved without a name.
-        return context.name?.trim() || "there";
+        return context.name?.trim() || (isBanglaText(body) ? "গ্রাহক" : "there");
       case "store_name":
         return context.storeName;
       default:

@@ -6,7 +6,7 @@ import { describeAudienceRules } from "../../../../modules/campaigns/audience.sc
 import { AUTOMATION_FREQUENCY_LABELS } from "../../../../modules/campaigns/automation.schedule";
 import { resolveAutomationRules } from "../../../../modules/campaigns/automation.schema";
 import { listAutomationsForStore } from "../../../../modules/campaigns/automation.service";
-import { getSchedulerHealth } from "../../../../modules/campaigns/campaign-delivery.service";
+import { schedulerWarning } from "../../../../modules/campaigns/campaign-scheduler.health";
 import { AutomationRowActions } from "../../../../modules/campaigns/components/automation-row-actions";
 import { getStoreMessagingView } from "../../../../modules/notifications/store-messaging.service";
 import { receiptTimeZone } from "../../../../modules/sales/sale-receipt";
@@ -24,7 +24,7 @@ export default async function SmsAutomationsPage({ searchParams }: AutomationsPa
     listAutomationsForStore(store.id),
     getStoreMessagingView(store.id)
   ]);
-  const warning = schedulerWarning(getSchedulerHealth());
+  const warning = schedulerWarning("automations");
   const anyOn = automations.some((automation) => automation.enabled);
 
   return (
@@ -193,23 +193,6 @@ export default async function SmsAutomationsPage({ searchParams }: AutomationsPa
       </section>
     </DashboardShell>
   );
-}
-
-/**
- * Automations only ever run from the scheduler: unlike a campaign, there is no
- * page whose open tab can send one instead. So a missing scheduler is said out
- * loud here whenever anything is switched on.
- */
-function schedulerWarning(health: ReturnType<typeof getSchedulerHealth>) {
-  if (!health.configured) {
-    return "CRON_SECRET is not set on this server, so automations will not send. The scheduler in deploy/campaign-scheduler.md has to be running for them.";
-  }
-
-  if (!health.seenRecently) {
-    return "No scheduler has called in recently. If this server was just restarted you can ignore this; otherwise check the campaign scheduler timer, which is what sends automations.";
-  }
-
-  return null;
 }
 
 function formatMoment(date: Date, timeZone: string) {

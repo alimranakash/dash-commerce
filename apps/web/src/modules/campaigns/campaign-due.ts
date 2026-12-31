@@ -1,5 +1,6 @@
 import type { Prisma } from "@dash/db";
 import type { AudienceRules } from "./audience.schema";
+import { isBanglaText } from "./campaign-language";
 import { findCampaignPlaceholders } from "./campaign-message";
 
 /**
@@ -63,6 +64,29 @@ export function formatDueAmount(cents: number, currency: string) {
   }).format(cents / 100);
 
   return `${currency.trim().toUpperCase() || "BDT"} ${amount}`;
+}
+
+/** The same amount in Bangla: "১,২৫০ টাকা", with paisa only when there are some. */
+export function formatBanglaAmount(cents: number, currency: string) {
+  const digits = cents % 100 === 0 ? 0 : 2;
+  const amount = new Intl.NumberFormat("bn-BD", {
+    maximumFractionDigits: digits,
+    minimumFractionDigits: digits
+  }).format(cents / 100);
+  const code = currency.trim().toUpperCase() || "BDT";
+
+  return `${amount} ${code === "BDT" ? "টাকা" : code}`;
+}
+
+/**
+ * An amount in the language of the message it goes into, so a Bangla message
+ * does not quote "BDT 1,250" and an English one is not made a dearer Unicode
+ * message by a Bangla figure.
+ */
+export function formatDueAmountFor(message: string, cents: number, currency: string) {
+  return isBanglaText(message)
+    ? formatBanglaAmount(cents, currency)
+    : formatDueAmount(cents, currency);
 }
 
 /** Money as whole cents, so comparing two amounts never depends on a float. */

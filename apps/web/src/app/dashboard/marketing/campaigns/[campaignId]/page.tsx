@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import { DashboardShell } from "../../../../../components/dashboard/dashboard-shell";
 import { CampaignRecipientBuilder } from "../../../../../modules/campaigns/components/campaign-recipient-builder";
 import { CampaignSendPanel } from "../../../../../modules/campaigns/components/campaign-send-panel";
-import { getSchedulerHealth } from "../../../../../modules/campaigns/campaign-delivery.service";
+import { messageLanguage } from "../../../../../modules/campaigns/campaign-language";
+import { schedulerWarning } from "../../../../../modules/campaigns/campaign-scheduler.health";
 import {
   estimateCampaignCost,
   getCampaignByIdForStore,
@@ -15,6 +16,7 @@ import {
   resolveCampaignRules
 } from "../../../../../modules/campaigns/campaign.service";
 import { describeAudienceRules } from "../../../../../modules/campaigns/audience.schema";
+import { receiptTimeZone } from "../../../../../modules/sales/sale-receipt";
 import { requireStore } from "../../../../../modules/stores/queries";
 
 type CampaignPageProps = {
@@ -76,6 +78,10 @@ export default async function CampaignDetailPage({ params }: CampaignPageProps) 
               {campaign.body}
             </p>
             <Row label="Channel" value={campaign.channel} />
+            <Row
+              label="Language"
+              value={messageLanguage(campaign.body) === "bn" ? "Bangla" : "English"}
+            />
             <Row label="Coupon" value={campaign.coupon?.code ?? "None"} />
             <Row
               label="Cost per message"
@@ -118,7 +124,8 @@ export default async function CampaignDetailPage({ params }: CampaignPageProps) 
               }}
               requiredSegments={preflight?.allowance.required ?? 0}
               scheduledAt={campaign.scheduledAt?.toISOString() ?? null}
-              schedulerWarning={schedulerWarning(getSchedulerHealth())}
+              schedulerWarning={schedulerWarning("campaign")}
+              timeZone={receiptTimeZone(store.timezone)}
             />
           </Card>
         )}
@@ -173,26 +180,6 @@ export default async function CampaignDetailPage({ params }: CampaignPageProps) 
       </section>
     </DashboardShell>
   );
-}
-
-/**
- * Turns scheduler liveness into something worth showing a seller, or nothing.
- *
- * Two different problems, deliberately worded differently. A missing secret is
- * a definite fact — scheduled campaigns cannot send. A secret with no recent
- * tick is a suspicion: it also looks like this for the first minute after a
- * restart, so it is phrased as something to check rather than something broken.
- */
-function schedulerWarning(health: ReturnType<typeof getSchedulerHealth>) {
-  if (!health.configured) {
-    return "CRON_SECRET is not set on this server, so a scheduled campaign will wait until someone opens this page and sends it. See deploy/campaign-scheduler.md.";
-  }
-
-  if (!health.seenRecently) {
-    return "No scheduler has called in recently. If this server was just restarted you can ignore this; otherwise check the campaign scheduler timer.";
-  }
-
-  return null;
 }
 
 function Card({ children, title }: { children: ReactNode; title: string }) {
