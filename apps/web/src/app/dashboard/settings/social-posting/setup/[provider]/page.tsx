@@ -56,6 +56,7 @@ export default async function SocialAppSetupPage({ params }: SetupPageProps) {
               label: `Connect ${SOCIAL_PLATFORM_DEFINITIONS[platform].label}`
             }))}
             copyValues={{
+              domain: new URL(socialAppOrigin()).hostname,
               photoFolder: socialPhotoPrefix(store.id),
               privacy: `${socialAppOrigin()}/social-app/${store.slug}`,
               redirect: app.redirectUri,

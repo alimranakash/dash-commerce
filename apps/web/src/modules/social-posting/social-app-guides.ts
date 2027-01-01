@@ -14,7 +14,7 @@ type Words = Record<GuideLanguage, string>;
 
 export type GuideStep = {
   /** Something of ours to paste there, shown with a Copy button. */
-  copy?: "photoFolder" | "privacy" | "redirect" | "scopes";
+  copy?: "domain" | "photoFolder" | "privacy" | "redirect" | "scopes";
   /** Where TikTok's ownership file is handed over. */
   upload?: true;
   words: Words;
@@ -88,6 +88,13 @@ export const SOCIAL_APP_GUIDES: Record<SocialOAuthProvider, SocialAppGuide> = {
         words: {
           bn: "“App settings” > “Basic”-এ যান। “Privacy policy URL” আর “User data deletion”, দুই জায়গাতেই এই link বসান। একটা app icon (কমপক্ষে 512×512) আর category দিয়ে save করুন।",
           en: "Go to “App settings” > “Basic”. Paste this link into both “Privacy policy URL” and “User data deletion”. Add an app icon (at least 512×512) and a category, then save."
+        }
+      },
+      {
+        copy: "domain",
+        words: {
+          bn: "একই page-এর “App domains” ঘরে এই ঠিকানা বসিয়ে Enter চাপুন, তারপর save করুন। Save না হলে নিচের “Add platform” > “Website” চেপে “Site URL”-এ একই ঠিকানা সামনে https:// দিয়ে বসান। এটা বাদ গেলে Connect চাপলে “Can't load URL” আসে।",
+          en: "On the same page, paste this into “App domains”, press Enter and save. If it will not save, press “Add platform” > “Website” at the bottom and enter the same address with https:// in front as the “Site URL”. Without this, Connect shows “Can't load URL”."
         }
       },
       {

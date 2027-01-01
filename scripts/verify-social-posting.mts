@@ -825,6 +825,10 @@ const product = {
 
   for (const provider of ["meta", "threads", "pinterest"]) {
     check(`${provider}: hands over a privacy policy`, copied(provider, "privacy"));
+    check(
+      `${provider}: Facebook is told the domain`,
+      provider !== "meta" || copied(provider, "domain")
+    );
   }
 
   check(
