@@ -13,8 +13,8 @@ import type { SaleStatus } from "./sale.schema";
  * never told a balance the shop's own pages disagree with.
  *
  * The receipt is in Bangla, which is sent as Unicode: 67 characters to a part
- * instead of 160, so it is written to fit two. The payment note is still plain
- * ASCII and one part.
+ * instead of 160, so it is written to fit three, and two when there is little
+ * to say. The payment note is still plain ASCII and one part.
  */
 
 /** Past this a store name is cut, so a long one cannot push the text into a second message. */
@@ -23,8 +23,8 @@ export const SALE_SMS_STORE_NAME_MAX = 24;
 /** One GSM-7 message. Past it the gateway bills two. */
 export const SALE_SMS_SEGMENT = 160;
 
-/** Two joined Unicode parts, which is what a Bangla receipt is allowed to cost. */
-export const SALE_SMS_BANGLA_MAX = 134;
+/** Three joined Unicode parts, which is what a Bangla receipt is allowed to cost. */
+export const SALE_SMS_BANGLA_MAX = 201;
 
 /**
  * The store's name, cut at a word where it can be. No ellipsis: the copy puts
@@ -56,24 +56,36 @@ function oneMessage(friendly: string, compact: string) {
 
 /**
  * The receipt, in Bangla and without the sale number, which means nothing to a
- * customer. What was paid is named only when something was, and what is due
- * only when something is; a customer who also owes on earlier sales is told
- * their total, which is the number they will actually be asked for.
+ * customer. The goods' price before any discount comes first, then what came off
+ * it, then the bill. The discount is named only when there was one, what was
+ * paid only when something was, and what is due only when something is; a
+ * customer who also owes on earlier sales is told their total, which is the
+ * number they will actually be asked for.
  *
  * The figures are never dropped. When a long store name or big amounts would
- * need a third part, the pleasantries go instead, the last line first.
+ * need a fourth part, the pleasantries go instead, the last line first.
  */
 export function saleCompleteSms(input: {
   currency: string;
   /** Everything the customer owes the shop now, this sale included. */
   customerDueCents: number;
+  /** Everything that came off the price: the lines' own discounts and the sale's. */
+  discountCents: number;
   dueCents: number;
   paidCents: number;
+  /** The goods at their unit prices, before any discount. */
+  priceCents: number;
   storeName: string;
   totalCents: number;
 }) {
   const money = (cents: number) => formatBanglaAmount(cents, input.currency);
-  const lines = [`মোট বিল: ${money(input.totalCents)}`];
+  const lines = [`পণ্যের মূল্য: ${money(input.priceCents)}`];
+
+  if (input.discountCents > 0) {
+    lines.push(`ডিসকাউন্ট: ${money(input.discountCents)}`);
+  }
+
+  lines.push(`মোট বিল: ${money(input.totalCents)}`);
 
   if (input.dueCents > 0) {
     if (input.paidCents > 0) {
@@ -109,6 +121,8 @@ export const SALE_SMS_MESSAGE_MAX = 320;
 export const SALE_SMS_PLACEHOLDERS = [
   "{name}",
   "{store}",
+  "{price}",
+  "{discount}",
   "{total}",
   "{paid}",
   "{due}",
@@ -119,6 +133,8 @@ export const SALE_SMS_PLACEHOLDERS = [
 export const SALE_SMS_STARTER = [
   "{store}-এ কেনাকাটার জন্য ধন্যবাদ! ❤",
   "",
+  "পণ্যের মূল্য: {price}",
+  "ডিসকাউন্ট: {discount}",
   "মোট বিল: {total}",
   "জমা: {paid}",
   "বকেয়া: {due}",
@@ -129,11 +145,11 @@ export const SALE_SMS_STARTER = [
 /**
  * The seller's own receipt, or the built-in one when they have written none.
  *
- * A line whose only placeholder is an amount that does not apply — a due on a
- * sale paid in full, a payment on one with nothing paid, a total due when no
- * other sale owes — is left out, so one message serves both kinds of sale and
- * nobody is texted "Due: 0". A message that would be left with nothing keeps
- * its lines.
+ * A line whose only placeholder is an amount that does not apply — a discount on
+ * a sale without one, a due on a sale paid in full, a payment on one with
+ * nothing paid, a total due when no other sale owes — is left out, so one
+ * message serves every kind of sale and nobody is texted "Due: 0". A message
+ * that would be left with nothing keeps its lines.
  *
  * Amounts follow the message's own language, so an English one is not turned
  * into a dearer Unicode message by a Bangla figure. Placeholders are filled in
@@ -150,19 +166,22 @@ export function saleReceiptSms(
 
   const money = (cents: number, currency: string) => formatDueAmountFor(template, cents, currency);
   const values: Record<string, string> = {
+    discount: money(Math.max(input.discountCents, 0), input.currency),
     due: money(Math.max(input.dueCents, 0), input.currency),
     name: input.customerName.replace(/\s+/g, " ").trim(),
     paid: money(input.paidCents, input.currency),
+    price: money(input.priceCents, input.currency),
     store: input.storeName.replace(/\s+/g, " ").trim(),
     total: money(input.totalCents, input.currency),
     total_due: money(Math.max(input.customerDueCents, 0), input.currency)
   };
   const notApplicable: Record<string, boolean> = {
+    discount: input.discountCents <= 0,
     due: input.dueCents <= 0,
     paid: input.paidCents <= 0,
     total_due: !owesOnOtherSales(input.customerDueCents, input.dueCents)
   };
-  const placeholder = /\{(name|store|total_due|total|paid|due)\}/gi;
+  const placeholder = /\{(name|store|price|discount|total_due|total|paid|due)\}/gi;
   const lines = template.split("\n");
   const kept = lines.filter((line) => {
     const keys = [...line.matchAll(placeholder)].map((match) => match[1]!.toLowerCase());
@@ -175,6 +194,21 @@ export function saleReceiptSms(
     .replace(placeholder, (token, key: string) => values[key.toLowerCase()] ?? token)
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+/**
+ * What the receipt calls the price and the discount, from the sale's stored
+ * lines. `Sale.subtotal` is already less the lines' own discounts, so the price is
+ * read from the lines, and a discount given on a line counts beside the sale's.
+ */
+export function saleSmsPriceCents(
+  saleDiscountCents: number,
+  items: ReadonlyArray<{ discountCents: number; quantity: number; unitPriceCents: number }>
+) {
+  return {
+    discountCents: items.reduce((sum, item) => sum + item.discountCents, saleDiscountCents),
+    priceCents: items.reduce((sum, item) => sum + item.unitPriceCents * item.quantity, 0)
+  };
 }
 
 /** A payment taken on a sale that still owed: what came in, and what is left. */

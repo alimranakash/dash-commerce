@@ -7,9 +7,10 @@
  * anything.
  *
  * Covers:
- * - the wording: total and "paid in full", or paid and due; the customer's total
+ * - the wording: the price before discounts, the discount only when there is one,
+ *   then the total and "paid in full", or paid and due; the customer's total
  *   due only when other sales owe too; the receipt in Bangla, with no sale
- *   number and within two Unicode parts; the payment note plain ASCII and one
+ *   number and within three Unicode parts; the payment note plain ASCII and one
  *   160-character message, even with a long store name and big amounts;
  * - when a sale counts as "just completed": a new completed sale and a draft
  *   completed later do, an edit of a completed or returned sale does not;
@@ -32,6 +33,7 @@ import {
   saleJustCompleted,
   salePaymentSms,
   saleReceiptSms,
+  saleSmsPriceCents,
   saleSmsStoreName
 } from "../apps/web/src/modules/sales/sale-sms";
 import type { SaleStatus } from "../apps/web/src/modules/sales/sale.schema";
@@ -58,8 +60,10 @@ console.log("\nReceipt wording");
     saleCompleteSms({
       currency: "BDT",
       customerDueCents: 0,
+      discountCents: 0,
       dueCents: 0,
       paidCents: 150_000,
+      priceCents: 150_000,
       storeName: "WORZEN MEN",
       totalCents: 150_000,
       ...input
@@ -70,20 +74,45 @@ console.log("\nReceipt wording");
   const paid = receipt({});
   check(
     "a sale paid in full says so and names no due",
-    paid === `${thanks}\n\nমোট বিল: ১,৫০০ টাকা\nসম্পূর্ণ পরিশোধিত\n\n${closing}`,
+    paid ===
+      `${thanks}\n\nপণ্যের মূল্য: ১,৫০০ টাকা\nমোট বিল: ১,৫০০ টাকা\nসম্পূর্ণ পরিশোধিত\n\n${closing}`,
     paid
+  );
+
+  const discounted = receipt({
+    customerDueCents: 50_000,
+    discountCents: 20_000,
+    dueCents: 50_000,
+    paidCents: 100_000,
+    priceCents: 170_000
+  });
+  check(
+    "a discounted sale names the price, then the discount, then the total",
+    discounted ===
+      `${thanks}\n\nপণ্যের মূল্য: ১,৭০০ টাকা\nডিসকাউন্ট: ২০০ টাকা\nমোট বিল: ১,৫০০ টাকা\nজমা: ১,০০০ টাকা\nবকেয়া: ৫০০ টাকা\n\n${closing}`,
+    discounted
+  );
+  check("a sale without a discount does not mention one", !paid.includes("ডিসকাউন্ট"));
+  const figures = saleSmsPriceCents(15_000, [
+    { discountCents: 5_000, quantity: 2, unitPriceCents: 60_000 },
+    { discountCents: 0, quantity: 1, unitPriceCents: 50_000 }
+  ]);
+  check(
+    "the price is every unit before discounts, and the discount is the lines' and the sale's",
+    figures.priceCents === 170_000 && figures.discountCents === 20_000
   );
 
   const owing = receipt({ customerDueCents: 50_000, dueCents: 50_000, paidCents: 100_000 });
   check(
     "a part-paid sale names the total, what was paid and what is due",
-    owing === `${thanks}\n\nমোট বিল: ১,৫০০ টাকা\nজমা: ১,০০০ টাকা\nবকেয়া: ৫০০ টাকা\n\n${closing}`,
+    owing ===
+      `${thanks}\n\nপণ্যের মূল্য: ১,৫০০ টাকা\nমোট বিল: ১,৫০০ টাকা\nজমা: ১,০০০ টাকা\nবকেয়া: ৫০০ টাকা\n\n${closing}`,
     owing
   );
   check(
-    `…in two Unicode parts (${owing.length} characters)`,
-    owing.length <= SALE_SMS_BANGLA_MAX,
-    owing
+    `…and the discounted one fits three Unicode parts (${discounted.length} characters)`,
+    discounted.length <= SALE_SMS_BANGLA_MAX,
+    discounted
   );
   check(
     "…and does not repeat the due as a total when nothing else is owed",
@@ -146,9 +175,11 @@ console.log("\nThe seller's own receipt");
     currency: "BDT",
     customerDueCents: 50_000,
     customerName: " Rahim  Uddin ",
+    discountCents: 20_000,
     dueCents: 50_000,
     message: null as string | null,
     paidCents: 100_000,
+    priceCents: 170_000,
     storeName: "Worzen Men",
     totalCents: 150_000
   };
@@ -171,6 +202,13 @@ console.log("\nThe seller's own receipt");
     "the customer, the shop and the amounts are filled in",
     named === "প্রিয় Rahim Uddin, Worzen Men-এ ধন্যবাদ!\nমোট: ১,৫০০ টাকা\nবাকি: ৫০০ টাকা",
     named
+  );
+  const priced = "Price {price}\nDiscount {discount}\nTotal {total}";
+  check(
+    "the price and the discount are filled in, and the discount line goes when there is none",
+    own({ message: priced }) === "Price BDT 1,700\nDiscount BDT 200\nTotal BDT 1,500" &&
+      own({ discountCents: 0, message: priced, priceCents: 150_000 }) ===
+        "Price BDT 1,500\nTotal BDT 1,500"
   );
   const noDue = own({ ...settled, message: "Hi {name}\nTotal {total}\n\nDue {due}\n\nThanks" });
   check(
@@ -270,19 +308,23 @@ console.log("\nLength");
   const bigSale = saleCompleteSms({
     currency: "BDT",
     customerDueCents: 3_500_000,
+    discountCents: 500_000,
     dueCents: 2_500_000,
     paidCents: 10_000_000,
+    priceCents: 13_000_000,
     storeName: longName,
     totalCents: 12_500_000
   });
   check(
-    `a sale in the lakhs with a long name stays in two parts (${bigSale.length} characters)`,
+    `a sale in the lakhs with a long name stays in three parts (${bigSale.length} characters)`,
     bigSale.startsWith("Worzen Fashion House and") && bigSale.length <= SALE_SMS_BANGLA_MAX,
     bigSale
   );
   check(
     "…and still says every figure",
-    ["১,২৫,০০০", "১,০০,০০০", "২৫,০০০", "৩৫,০০০"].every((figure) => bigSale.includes(figure)),
+    ["১,৩০,০০০", ": ৫,০০০", "১,২৫,০০০", "১,০০,০০০", ": ২৫,০০০", "৩৫,০০০"].every((figure) =>
+      bigSale.includes(figure)
+    ),
     bigSale
   );
 

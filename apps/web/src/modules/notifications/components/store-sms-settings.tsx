@@ -45,9 +45,11 @@ const saleSmsPreview = (message: string, storeName: string) =>
     currency: "BDT",
     customerDueCents: 50_000,
     customerName: "Rahim",
+    discountCents: 20_000,
     dueCents: 50_000,
     message,
     paidCents: 100_000,
+    priceCents: 170_000,
     storeName,
     totalCents: 150_000
   });
@@ -146,7 +148,7 @@ export function StoreSmsSettings({
         >
           <Toggle
             defaultChecked={settings.saleCompleteEnabled}
-            hint="A receipt when a sale is completed. Write your own below, or leave it empty to send ours in Bangla: the total, what was paid, and what is still due if anything is."
+            hint="A receipt when a sale is completed. Write your own below, or leave it empty to send ours in Bangla: the price, any discount, the total, what was paid, and what is still due if anything is."
             icon={<ReceiptText className="h-4 w-4" />}
             label="Text the customer when a sale is completed"
             name="saleCompleteEnabled"
@@ -426,14 +428,14 @@ function SaleMessageField({
         name="saleCompleteMessage"
         onChange={(event) => onChange(event.target.value)}
         placeholder="Leave empty to send the default message"
-        rows={7}
+        rows={9}
         value={value}
       />
       <p className="m-0 mt-2 text-xs leading-5 text-[#74758a]">
         Type {SALE_SMS_PLACEHOLDERS.join(", ")} and each is filled in from the sale: {"{name}"} is
-        the customer, {"{store}"} your shop, {"{total_due}"} what they owe on all their sales. Put
-        {" {paid}"}, {"{due}"} and {"{total_due}"} on lines of their own, and a line is left out
-        when it does not apply.
+        the customer, {"{store}"} your shop, {"{price}"} the products before any discount,{" "}
+        {"{total_due}"} what they owe on all their sales. Put {"{discount}"}, {"{paid}"}, {"{due}"}{" "}
+        and {"{total_due}"} on lines of their own, and a line is left out when it does not apply.
       </p>
       <p
         className={`m-0 mt-1 text-xs leading-5 ${overLimit ? "text-[#a43b4d]" : "text-[#74758a]"}`}

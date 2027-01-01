@@ -8,7 +8,7 @@ import {
   getStoreSaleCompleteMessage,
   getStoreSaleSmsSwitches
 } from "../notifications/store-messaging.service";
-import { salePaymentSms, saleReceiptSms } from "./sale-sms";
+import { salePaymentSms, saleReceiptSms, saleSmsPriceCents } from "./sale-sms";
 
 /**
  * Texting a counter customer about their sale, after the sale has committed.
@@ -64,6 +64,14 @@ export async function sendSaleCompleteSms(store: SaleSmsStore, saleId: string) {
 
     await sendSms({
       message: saleReceiptSms({
+        ...saleSmsPriceCents(
+          moneyCents(sale.discount),
+          sale.items.map((item) => ({
+            discountCents: moneyCents(item.discount),
+            quantity: item.quantity,
+            unitPriceCents: moneyCents(item.unitPrice)
+          }))
+        ),
         currency: store.currency,
         customerDueCents: recipient.customerDueCents,
         customerName: sale.customer?.name ?? "",
@@ -124,7 +132,9 @@ function readSaleForSms(storeId: string, saleId: string) {
     select: {
       customer: { select: { name: true, phone: true } },
       customerId: true,
+      discount: true,
       dueAmount: true,
+      items: { select: { discount: true, quantity: true, unitPrice: true } },
       paidAmount: true,
       saleNumber: true,
       status: true,
