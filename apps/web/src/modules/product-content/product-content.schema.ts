@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { productDescriptionText } from "../products/product-description";
+import { clampContent, contentPlainText } from "./product-content-text";
 
 /**
  * The eight pieces of copy the studio writes, in the order the editor shows
@@ -98,7 +100,7 @@ export const PRODUCT_CONTENT_FIELD_META: Record<ProductContentField, ProductCont
     rows: 8
   },
   features: {
-    description: "One highlight per line. Reads as the bullet list on the product page.",
+    description: "One highlight per line. Shown as a bullet list on the product page.",
     label: "Features and highlights",
     rows: 5
   },
@@ -134,12 +136,39 @@ export const PRODUCT_CONTENT_FIELD_META: Record<ProductContentField, ProductCont
   }
 };
 
-/** Trimmed, capped, and empty-to-null — the shape every optional text field takes. */
-function nullableText(max: number) {
+/**
+ * How long a value reads, which for the two descriptions is not how long it is:
+ * they may hold the editor's HTML, and `product.schema.ts` counts words, not tags.
+ */
+export function productContentLength(field: ProductContentField, value: string) {
+  return field === "description" || field === "shortDescription"
+    ? productDescriptionText(value).length
+    : value.length;
+}
+
+/**
+ * Something the engine is told about the product: plain text, shortened to fit.
+ *
+ * Shortened rather than refused. This is background for a draft and not copy
+ * being saved, so a highlight list that is too long must not be the reason the
+ * button beside the *title* does nothing.
+ */
+function readContextText(field: ProductContentField, value: string | null | undefined) {
+  return clampContent(field, contentPlainText(value), PRODUCT_CONTENT_LIMITS[field]) || null;
+}
+
+function contextText(field: ProductContentField) {
   return z
-    .union([z.string().trim().max(max), z.literal(""), z.null()])
+    .union([z.string(), z.null()])
     .optional()
-    .transform((value) => value || null);
+    .transform((value) => readContextText(field, value));
+}
+
+function contextLabel(max: number) {
+  return z
+    .union([z.string(), z.null()])
+    .optional()
+    .transform((value) => value?.trim().slice(0, max) || null);
 }
 
 /**
@@ -150,7 +179,7 @@ function contentValueSchema(field: ProductContentField) {
   return z
     .union([z.string().trim(), z.null()])
     .transform((value) => value || null)
-    .refine((value) => (value?.length ?? 0) <= PRODUCT_CONTENT_LIMITS[field], {
+    .refine((value) => productContentLength(field, value ?? "") <= PRODUCT_CONTENT_LIMITS[field], {
       message: `Keep the ${PRODUCT_CONTENT_FIELD_META[field].label.toLowerCase()} under ${PRODUCT_CONTENT_LIMITS[field]} characters.`
     });
 }
@@ -189,23 +218,54 @@ export type ProductContentValues = {
  * something to write from. The store still comes from the session.
  */
 export const productContentDraftContextSchema = z.object({
-  brand: nullableText(80),
-  categoryName: nullableText(120),
-  description: nullableText(PRODUCT_CONTENT_LIMITS.description),
-  features: nullableText(PRODUCT_CONTENT_LIMITS.features),
-  keywords: nullableText(PRODUCT_CONTENT_LIMITS.keywords),
-  price: nullableText(32),
-  shortDescription: nullableText(PRODUCT_CONTENT_LIMITS.shortDescription),
-  sku: nullableText(80),
-  tags: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
+  brand: contextLabel(80),
+  categoryName: contextLabel(120),
+  description: contextText("description"),
+  features: contextText("features"),
+  keywords: contextText("keywords"),
+  price: contextLabel(32),
+  shortDescription: contextText("shortDescription"),
+  sku: contextLabel(80),
+  tags: z
+    .array(z.string())
+    .default([])
+    .transform((tags) =>
+      tags
+        .map((tag) => tag.trim().slice(0, 60))
+        .filter(Boolean)
+        .slice(0, 20)
+    ),
   title: z
     .string()
     .trim()
     .min(2, "Add a product title first — the AI writes from it.")
-    .max(PRODUCT_CONTENT_LIMITS.title)
+    .transform((value) => clampContent("title", value, PRODUCT_CONTENT_LIMITS.title))
 });
 
 export type ProductContentDraftContext = z.infer<typeof productContentDraftContextSchema>;
+
+/**
+ * What the seller has typed into the studio and not saved yet.
+ *
+ * Laid over the saved product, so a title just corrected is the title the other
+ * seven fields are written from. Only the product's own copy can be named here;
+ * which product it is, and its price, brand and category, stay the database's.
+ */
+const productContentEditsSchema = z
+  .object({
+    description: editedText("description"),
+    features: editedText("features"),
+    keywords: editedText("keywords"),
+    shortDescription: editedText("shortDescription"),
+    title: editedText("title")
+  })
+  .partial();
+
+export type ProductContentEdits = z.infer<typeof productContentEditsSchema>;
+
+function editedText(field: ProductContentField) {
+  return z.union([z.string(), z.null()]).transform((value) => readContextText(field, value));
+}
 
 export const generateProductContentSchema = z
   .object({
@@ -215,6 +275,8 @@ export const generateProductContentSchema = z
      * talked into describing a different one.
      */
     draft: productContentDraftContextSchema.optional(),
+    /** Unsaved edits to a saved product. Read only when `productId` is present. */
+    edits: productContentEditsSchema.optional(),
     /**
      * Ordered and de-duplicated against the canonical list, so the request the
      * engine receives is the same whatever order the boxes were ticked in.
@@ -273,6 +335,11 @@ export type ApplyProductContentInput = z.input<typeof applyProductContentSchema>
 export type ProductContentSource = "gemini" | "openai" | "storeos" | "template";
 
 export type ProductContentDraft = {
+  /**
+   * The fields the engine left empty and the offline composer filled, so no one
+   * is told a model wrote a line it did not. Empty when `source` is `template`.
+   */
+  composedFields: ProductContentField[];
   source: ProductContentSource;
   values: ProductContentValues;
   /** What the seller should know about this draft. Never a URL or a variable name. */

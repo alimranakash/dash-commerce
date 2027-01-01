@@ -56,15 +56,30 @@ import { join } from "node:path";
 import {
   buildStoreCopilotAnswerPrompt,
   buildStoreCopilotSystemPrompt,
+  findUnsupportedFigures,
   readStoreCopilotAction,
   readStoreCopilotAnswer,
   readStoreCopilotPlan
 } from "../apps/web/src/modules/store-copilot/store-copilot-prompt";
 import {
+  requestGeminiCompletion,
+  requestOpenAiCompletion
+} from "../apps/web/src/modules/ai-provider/ai-provider-client";
+import {
+  currentModelId,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_OPENAI_MODEL
+} from "../apps/web/src/modules/ai-provider/ai-provider.schema";
+import {
+  asksWhatIsSoldOut,
   classifyStoreCopilotQuestion,
+  isBanglaQuestion,
   STORE_COPILOT_INTENTS
 } from "../apps/web/src/modules/store-copilot/store-copilot-intent";
 import {
+  readStoreCopilotToolArgs,
+  resolveSalesDays,
+  SALES_PERIODS,
   STORE_COPILOT_ACTION_LABELS,
   STORE_COPILOT_ROW_LIMIT,
   STORE_COPILOT_TOOL_DESCRIPTIONS,
@@ -154,6 +169,59 @@ check(
   Object.keys(storeCopilotToolArgSchemas.store_overview.parse({ storeId: "other" })).length === 0
 );
 
+check(
+  "a limit over the ceiling is brought down to it, and the rest is kept",
+  JSON.stringify(readStoreCopilotToolArgs("list_orders", { limit: 50, status: "PENDING" })) ===
+    JSON.stringify({ limit: STORE_COPILOT_ROW_LIMIT, status: "PENDING" })
+);
+check(
+  "a field that does not parse falls back to its default, not to nothing",
+  readStoreCopilotToolArgs("list_inventory", { filter: "urgent", limit: "all" }).filter ===
+    "low" && readStoreCopilotToolArgs("list_inventory", { limit: "all" }).limit === 10
+);
+check(
+  "arguments that are not an object are the defaults",
+  [null, [], "x", 3].every((raw) => readStoreCopilotToolArgs("list_products", raw).limit === 10)
+);
+check(
+  "a day that does not exist is dropped from a sales summary, and the real one kept",
+  JSON.stringify(
+    readStoreCopilotToolArgs("sales_summary", { from: "2026-02-30", to: "2026-03-01" })
+  ) === JSON.stringify({ to: "2026-03-01" })
+);
+
+// 1 January 2027 is a Friday: the last day of a Saturday week, the first of a
+// month and of a year, so every boundary is crossed at once.
+const DAYS: Record<(typeof SALES_PERIODS)[number], string> = {
+  last_30_days: "2026-12-03..2027-01-01",
+  last_7_days: "2026-12-26..2027-01-01",
+  last_month: "2026-12-01..2026-12-31",
+  last_week: "2026-12-19..2026-12-25",
+  last_year: "2026-01-01..2026-12-31",
+  this_month: "2027-01-01..2027-01-31",
+  this_week: "2026-12-26..2027-01-01",
+  this_year: "2027-01-01..2027-12-31",
+  today: "2027-01-01..2027-01-01",
+  yesterday: "2026-12-31..2026-12-31"
+};
+const daysOf = (args: Parameters<typeof resolveSalesDays>[0]) => {
+  const { from, to } = resolveSalesDays(args, "2027-01-01");
+
+  return `${from}..${to}`;
+};
+
+for (const period of SALES_PERIODS) {
+  check(`${period} is ${DAYS[period]}`, daysOf({ period }) === DAYS[period], daysOf({ period }));
+}
+
+check(
+  "named days are read as given, in either order, and none at all is today",
+  daysOf({ from: "2026-11-30", to: "2026-11-01" }) === "2026-11-01..2026-11-30" &&
+    daysOf({ from: "2026-12-20" }) === "2026-12-20..2027-01-01" &&
+    daysOf({ to: "2026-12-20" }) === "2026-12-20..2026-12-20" &&
+    daysOf({}) === "2027-01-01..2027-01-01"
+);
+
 console.log("\n=== The plan the model returns ===");
 
 const plan = readStoreCopilotPlan({
@@ -183,6 +251,37 @@ check(
   readStoreCopilotPlan({ reply: "Hello!" }).reply === "Hello!"
 );
 
+check(
+  "a null beside two good tools costs nothing",
+  readStoreCopilotPlan({
+    action: null,
+    reply: null,
+    tools: [
+      { args: null, tool: "store_overview" },
+      { args: {}, tool: "list_orders" }
+    ]
+  }).tools.length === 2
+);
+check(
+  "the same tool over two periods is two reads",
+  readStoreCopilotPlan({
+    tools: [
+      { args: { from: "2026-11-01", to: "2026-11-30" }, tool: "sales_summary" },
+      { args: { from: "2026-12-01", to: "2026-12-31" }, tool: "sales_summary" }
+    ]
+  }).tools.length === 2
+);
+check(
+  "more tools than the limit keeps the first four",
+  readStoreCopilotPlan({
+    tools: ["list_customers", "list_inventory", "list_orders", "list_products", "store_overview"]
+  }).tools.length === 4
+);
+check(
+  "a bare tool call is read as one",
+  readStoreCopilotPlan({ args: { limit: 5 }, tool: "list_orders" }).tools[0]?.tool === "list_orders"
+);
+
 console.log("\n=== The answer the model returns ===");
 
 check("an empty answer is refused", readStoreCopilotAnswer({ answer: "   " }) === null);
@@ -191,7 +290,27 @@ check(
   readStoreCopilotAnswer({ answer: "You sold BDT 4,200 today.", followUps: ["And yesterday?"] })
     ?.followUps.length === 1
 );
+check(
+  "follow-ups that are null, repeated or too long never cost the answer",
+  readStoreCopilotAnswer({ answer: "ok", followUps: null })?.answer === "ok" &&
+    readStoreCopilotAnswer({
+      answer: "ok",
+      followUps: ["a", "a", null, "x".repeat(121), "b", "c", "d", "e"]
+    })?.followUps.join("") === "abcd"
+);
 check("a missing answer is refused", readStoreCopilotAnswer({ followUps: ["x"] }) === null);
+
+const given = [{ total: "14520.00", orders: 4 }, "price of 650?"];
+
+check(
+  "a figure that was in nothing the model was given is found, in either script",
+  findUnsupportedFigures("গত মাসে ১২,৬০০.০০ বিডিটি", given).join() === "12600" &&
+    findUnsupportedFigures("BDT 12,600 in all", given).join() === "12600"
+);
+check(
+  "figures from the data or the question are not, however they are written",
+  findUnsupportedFigures("BDT 14,520 from 4 orders, not ৬৫০", given).length === 0
+);
 
 console.log("\n=== Proposals only become actions if they are executable ===");
 
@@ -208,6 +327,85 @@ const coupon = readStoreCopilotAction({
 });
 
 check("a well-formed coupon proposal parses", coupon?.type === "create_coupon");
+// What Gemini really answered to "Create a 10% coupon for Eid": no "action" key.
+check(
+  "a bare action is a proposal too",
+  readStoreCopilotPlan({
+    body: {
+      code: "EID10",
+      discountType: "PERCENTAGE",
+      discountValue: "10",
+      name: "Eid discount"
+    },
+    type: "create_coupon"
+  }).action?.type === "create_coupon"
+);
+
+const spelled = readStoreCopilotAction({
+  body: {
+    code: "eid 500",
+    discountType: "FIXED_CART",
+    discountValue: "৳1,500",
+    expiresAt: null,
+    minSubtotal: null,
+    name: "Eid"
+  },
+  type: "create_coupon"
+});
+
+check(
+  "nulls, separators and a spaced code are read, not refused",
+  spelled?.type === "create_coupon" &&
+    spelled.body.code === "EID500" &&
+    spelled.body.discountValue === "1500" &&
+    spelled.body.expiresAt === undefined
+);
+check(
+  "a percentage on a fixed-amount coupon is not turned into taka",
+  readStoreCopilotAction({
+    body: { code: "EID10", discountType: "FIXED_CART", discountValue: "10%", name: "Eid" },
+    type: "create_coupon"
+  }) === null
+);
+check(
+  "free shipping needs no amount",
+  readStoreCopilotAction({
+    body: { code: "SHIPFREE", discountType: "FREE_SHIPPING", name: "Free delivery" },
+    type: "create_coupon"
+  })?.type === "create_coupon"
+);
+check(
+  "a null on a field that cannot be empty is not a change, and on one that can is",
+  JSON.stringify(
+    readStoreCopilotAction({
+      body: { compareAtPrice: null, price: "650", title: null },
+      productId: "abc",
+      type: "update_product"
+    })
+  ) ===
+    JSON.stringify({
+      body: { compareAtPrice: null, price: "650" },
+      productId: "abc",
+      type: "update_product"
+    })
+);
+
+const impossible = readStoreCopilotAnswer({
+  action: {
+    body: { code: "BIG", discountType: "PERCENTAGE", discountValue: "150", name: "Too much" },
+    type: "create_coupon"
+  },
+  answer: "Confirm below."
+});
+
+check(
+  "a 150% discount gets no Confirm button, and the merchant is told",
+  impossible?.action === null && impossible.actionRejected === true
+);
+check(
+  "an empty action object is no proposal at all",
+  readStoreCopilotAnswer({ action: {}, answer: "ok" })?.actionRejected === false
+);
 check(
   "every action type has a label for the confirmation card",
   Object.keys(STORE_COPILOT_ACTION_LABELS).length === storeCopilotActionSchema.options.length
@@ -316,6 +514,34 @@ check(
   "an oversized observation is truncated before it reaches the model",
   answerPrompt.includes("truncated")
 );
+
+const compactPrompt = buildStoreCopilotAnswerPrompt({
+  history: [],
+  observations: [
+    {
+      args: {},
+      result: { createdAt: "2026-12-31T20:05:00.000Z", images: [{ url: "https://x/y.jpg" }] },
+      tool: "list_orders"
+    }
+  ],
+  question: "latest order?",
+  timezone: "Asia/Dhaka"
+});
+
+check(
+  "times reach the model on the store's clock, so 2am is today and not yesterday",
+  compactPrompt.includes("2027-01-01 02:05")
+);
+check("image addresses do not", !compactPrompt.includes("y.jpg"));
+check(
+  "the answer's language is the question's, not the data's",
+  compactPrompt.includes("follow-ups in English") &&
+    buildStoreCopilotAnswerPrompt({
+      history: [],
+      observations: [],
+      question: "আজ কত বিক্রি?"
+    }).includes("in Bangla")
+);
 check(
   "a failed tool is reported to the model rather than hidden",
   buildStoreCopilotAnswerPrompt({
@@ -344,6 +570,17 @@ const INTENT_CASES: Array<[string, (typeof STORE_COPILOT_INTENTS)[number]]> = [
   ["How much did we sell this month?", "revenue"],
   ["How much did we sell today?", "revenue"],
   ["এই মাসে মোট বিক্রি কত?", "revenue"],
+  ["শেষ অর্ডার কোনটা?", "orders"],
+  ["কোন পণ্যের স্টক কম?", "inventory"],
+  ["কোন পণ্য স্টক আউট?", "inventory"],
+  ["আমার সেরা গ্রাহক কারা?", "customers"],
+  ["কয়টা অর্ডার পেন্ডিং আছে?", "orders"],
+  // The two spellings of "য়": one character, and "য" with a dot below.
+  ["এই মাসে \u0986\u09df কত?", "revenue"],
+  ["এই মাসে \u0986\u09af\u09bc কত?", "revenue"],
+  ["aj koto bikri holo", "revenue"],
+  ["Create a 10% coupon for Eid", "coupons"],
+  ["একটা কুপন বানাও", "coupons"],
   ["How are we doing?", "overview"],
   ["hello", "overview"]
 ];
@@ -357,6 +594,82 @@ for (const [question, expected] of INTENT_CASES) {
     actual === expected ? "" : `got ${actual}`
   );
 }
+
+check(
+  "sold out and running low are two questions",
+  asksWhatIsSoldOut("Which products are out of stock?") &&
+    asksWhatIsSoldOut("কোন পণ্য স্টক আউট?") &&
+    !asksWhatIsSoldOut("Which products are low on stock?")
+);
+check(
+  "Bangla is recognised by its script",
+  isBanglaQuestion("আজ কত?") &&
+    isBanglaQuestion("aj koto taka bikri hoise?") &&
+    !isBanglaQuestion("How much did we sell today?") &&
+    !isBanglaQuestion("Which products are low on stock?")
+);
+check(
+  "best customers come from the ranked report, not from the newest page of the list",
+  source.briefing.includes("sales_report(storeId") && !source.briefing.includes("list_customers")
+);
+
+check(
+  "the overview carries no stock figure to answer a stock question from",
+  source.tools.includes("summary: { ...metrics.summary, lowStockProducts: undefined }") && source.schema.includes("It says nothing about stock")
+);
+check(
+  "the coupon example names no limit or end date for the model to copy",
+  !system.includes('"usageLimitTotal":') && !system.includes('"expiresAt":')
+);
+
+console.log("\n=== The provider call ===");
+
+const realFetch = globalThis.fetch;
+const sent: string[] = [];
+
+/** Answer each request with the next status; a 200 carries what both providers look like. */
+function scriptFetch(statuses: number[]) {
+  sent.length = 0;
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    sent.push(String(init?.body));
+
+    return new Response(
+      JSON.stringify({
+        candidates: [{ content: { parts: [{ text: "{}" }] } }],
+        choices: [{ message: { content: "{}" } }]
+      }),
+      { status: statuses[sent.length - 1] ?? 200 }
+    );
+  }) as typeof fetch;
+}
+
+const request = { apiKey: "k", model: "m", system: "s", user: "u" };
+
+scriptFetch([503, 200]);
+check(
+  "an overloaded provider is asked again",
+  (await requestGeminiCompletion(request)) === "{}" && sent.length === 2
+);
+check("no temperature is sent to Gemini", !sent[0]?.includes("temperature"));
+
+scriptFetch([401]);
+check(
+  "a rejected key is not",
+  (await requestOpenAiCompletion(request).catch((error: Error) => error.name)) ===
+    "AiProviderError" && sent.length === 1
+);
+check("nor to OpenAI", !sent[0]?.includes("temperature"));
+globalThis.fetch = realFetch;
+
+check(
+  "the two retired defaults are read as their replacements",
+  currentModelId("gemini-2.5-flash") === DEFAULT_GEMINI_MODEL &&
+    currentModelId("gpt-4o-mini") === DEFAULT_OPENAI_MODEL
+);
+check(
+  "a model the merchant chose is left alone",
+  currentModelId("gemini-3.8-flash") === "gemini-3.8-flash"
+);
 
 console.log("\n=== Tenancy and reuse ===");
 
@@ -410,6 +723,10 @@ check(
 check(
   "nothing in the feature depends on StoreOS",
   Object.values(source).every((text) => !/storeos/i.test(text.replace(/"storeos"/g, "")))
+);
+check(
+  "a product sold in options is refused a price or stock change that would do nothing",
+  source.service.includes("getStoreVariantOptions(storeId)).has(product.id)")
 );
 check(
   "every action is attributed to the person who approved it",

@@ -1,4 +1,5 @@
 import { storeSubdomain } from "../../lib/host-routing";
+import { productDescriptionText } from "../products/product-description";
 import { getPrimaryStorefrontDomain } from "../storefront/resolver";
 
 /**
@@ -40,11 +41,9 @@ export function storefrontCanonicalUrl(store: StorefrontCanonicalStore, path = "
  * falls back to the caller's sentence rather than to nothing.
  */
 export function toMetaDescription(value: string | null | undefined, fallback: string) {
-  const text = (value ?? "")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  // Entities are decoded as well: the editor stores "&" as "&amp;", and a tag
+  // that escapes it again shows the shopper the code.
+  const text = productDescriptionText(value);
 
   if (!text) {
     return fallback;

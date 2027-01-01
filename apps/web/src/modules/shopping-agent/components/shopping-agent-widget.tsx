@@ -12,6 +12,7 @@ import {
   X
 } from "lucide-react";
 import Link from "next/link";
+import { unstable_rethrow, usePathname } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { notifyCartUpdated } from "../../cart/components/cart-client-actions";
 import { StorefrontImage } from "../../storefront/components/storefront-image";
@@ -49,13 +50,17 @@ import type {
  * - **Which engine answered.** A reply assembled from the catalogue says so
  *   rather than being passed off as AI.
  *
- * The transcript lives here and is posted back with each message. It is context
- * for phrasing only — every price, stock level and total is re-read on the
- * server each turn — so losing it on a refresh costs nothing but the thread.
+ * The transcript lives here and is posted back with each message, along with the
+ * cards that were on screen and what became of each proposal, so "add the first
+ * one" has a first one. It is context only — every price, stock level and total
+ * is re-read on the server each turn — so losing it on a refresh costs nothing
+ * but the thread.
  */
 
 type ChatEntry = {
   actionDismissed?: boolean;
+  /** The Confirm never got an answer, so the buttons stay and say why. */
+  actionInterrupted?: string;
   actionOutcome?: { handoffHref?: string | null; ok: boolean; text: string };
   content: string;
   order?: ShoppingAgentOrderReceipt | null;
@@ -68,14 +73,18 @@ type ShoppingAgentWidgetProps = {
   currency: string;
   /** The provider label, or null when the shop runs on the guided assistant. */
   engineLabel: string | null;
-  run: (input: { action: unknown; storeSlug: string }) => Promise<ShoppingAgentActionResult>;
+  run: (input: {
+    action: unknown;
+    storeSlug: string;
+    submissionId: string | null;
+  }) => Promise<ShoppingAgentActionResult>;
   storeName: string;
   storeSlug: string;
   suggestedPrompts: string[];
 };
 
 /** How much of the conversation is posted back. Matches `shoppingAgentAskSchema`. */
-const HISTORY_TURNS = 8;
+const HISTORY_TURNS = 12;
 
 /** Matches the `message` ceiling in `shoppingAgentAskSchema`. */
 const MESSAGE_LIMIT = 600;
@@ -95,6 +104,7 @@ export function ShoppingAgentWidget({
   storeSlug,
   suggestedPrompts
 }: ShoppingAgentWidgetProps) {
+  const productSlug = readProductSlug(usePathname());
   const [isOpen, setIsOpen] = useState(false);
   const [input, setInput] = useState("");
   const [isPending, startTransition] = useTransition();
@@ -179,57 +189,77 @@ export function ShoppingAgentWidget({
     setEntries((current) => [...current, { content: trimmed, role: "user" }]);
 
     startTransition(async () => {
-      const reply = await ask({
-        ask: { history: toHistory(entries), message: trimmed },
-        storeSlug
-      });
+      try {
+        const reply = await ask({
+          ask: { history: toHistory(entries), message: trimmed, productSlug },
+          storeSlug
+        });
 
-      setEntries((current) => [...current, { content: reply.answer, reply, role: "assistant" }]);
+        setEntries((current) => [...current, { content: reply.answer, reply, role: "assistant" }]);
+      } catch (error) {
+        // A phone that lost its signal. Uncaught, this takes down the whole
+        // storefront page the panel is sitting on.
+        unstable_rethrow(error);
+        setEntries((current) => [
+          ...current,
+          {
+            content: "The connection dropped before I could answer. Please send that again.",
+            role: "assistant"
+          }
+        ]);
+        setInput(trimmed);
+      }
     });
   }
 
   function confirmAction(index: number) {
-    const action = entries[index]?.reply?.action;
+    const reply = entries[index]?.reply;
+    const action = reply?.action;
 
-    if (!action || runningIndex !== null) {
+    if (!reply || !action || runningIndex !== null) {
       return;
     }
 
     setRunningIndex(index);
 
     startTransition(async () => {
-      const result = await run({ action, storeSlug });
+      try {
+        const result = await run({ action, storeSlug, submissionId: reply.submissionId });
 
-      if (result.ok) {
-        setCart(result.cart);
-        // The header's cart count and the mini-cart drawer both listen for this.
-        // Without it a shopper who added something in the chat sees the old
-        // count until they navigate, and assumes it did not work.
-        notifyCartUpdated();
+        if (result.ok) {
+          setCart(result.cart);
+          // The header's cart count and the mini-cart drawer both listen for this.
+          // Without it a shopper who added something in the chat sees the old
+          // count until they navigate, and assumes it did not work.
+          notifyCartUpdated();
+        }
+
+        updateEntry(index, {
+          actionOutcome: result.ok
+            ? { ok: true, text: result.message }
+            : { handoffHref: result.handoffHref, ok: false, text: result.error },
+          order: result.ok ? result.order : null
+        });
+      } catch (error) {
+        unstable_rethrow(error);
+        // Nobody knows whether it went through. An order says so and can be
+        // confirmed again safely, because this proposal's submission id finds
+        // the order the first press made.
+        updateEntry(index, {
+          actionInterrupted:
+            action.type === "place_order"
+              ? "The connection dropped before the shop answered. Press Confirm again: it will not order twice."
+              : "The connection dropped before the shop answered. Check your cart before you try again."
+        });
+      } finally {
+        setRunningIndex(null);
       }
-
-      setEntries((current) =>
-        current.map((item, itemIndex) =>
-          itemIndex === index
-            ? {
-                ...item,
-                actionOutcome: result.ok
-                  ? { ok: true, text: result.message }
-                  : { handoffHref: result.handoffHref, ok: false, text: result.error },
-                order: result.ok ? result.order : null
-              }
-            : item
-        )
-      );
-      setRunningIndex(null);
     });
   }
 
-  function dismissAction(index: number) {
+  function updateEntry(index: number, change: Partial<ChatEntry>) {
     setEntries((current) =>
-      current.map((item, itemIndex) =>
-        itemIndex === index ? { ...item, actionDismissed: true } : item
-      )
+      current.map((item, itemIndex) => (itemIndex === index ? { ...item, ...change } : item))
     );
   }
 
@@ -254,20 +284,26 @@ export function ShoppingAgentWidget({
     setAddingId(product.id);
 
     startTransition(async () => {
-      const result = await run({
-        action: { productId: product.id, quantity: 1, type: "add_to_cart" },
-        storeSlug
-      });
+      let message = "The connection dropped. Check your cart before you try again.";
 
-      if (result.ok) {
-        setCart(result.cart);
-        notifyCartUpdated();
+      try {
+        const result = await run({
+          action: { productId: product.id, quantity: 1, type: "add_to_cart" },
+          storeSlug,
+          submissionId: null
+        });
+
+        if (result.ok) {
+          setCart(result.cart);
+          notifyCartUpdated();
+        }
+
+        message = result.ok ? result.message : result.error;
+      } catch (error) {
+        unstable_rethrow(error);
       }
 
-      setEntries((current) => [
-        ...current,
-        { content: result.ok ? result.message : result.error, role: "assistant" }
-      ]);
+      setEntries((current) => [...current, { content: message, role: "assistant" }]);
       setAddingId(null);
     });
   }
@@ -350,6 +386,14 @@ export function ShoppingAgentWidget({
                       </p>
                     ))}
 
+                  {entry.reply?.handoffHref ? (
+                    <p className="sfagent-line">
+                      <Link className="sfagent-inline-link" href={entry.reply.handoffHref}>
+                        Open checkout
+                      </Link>
+                    </p>
+                  ) : null}
+
                   {entry.reply?.warnings.map((warning) => (
                     <p className="sfagent-note" key={warning}>
                       <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
@@ -376,7 +420,9 @@ export function ShoppingAgentWidget({
                     <ComparisonTable comparison={entry.reply.comparison} currency={currency} />
                   ) : null}
 
-                  {entry.reply?.actionPreview && !entry.actionDismissed ? (
+                  {entry.reply?.actionPreview &&
+                  !entry.actionDismissed &&
+                  !isOfferedAgain(entries, index) ? (
                     <section
                       className={`sfagent-action sfagent-action-${entry.reply.actionPreview.weight}`}
                     >
@@ -397,6 +443,10 @@ export function ShoppingAgentWidget({
                         ))}
                       </dl>
 
+                      {entry.actionInterrupted && !entry.actionOutcome ? (
+                        <Outcome outcome={{ ok: false, text: entry.actionInterrupted }} />
+                      ) : null}
+
                       {entry.actionOutcome ? (
                         <Outcome outcome={entry.actionOutcome} />
                       ) : (
@@ -416,7 +466,7 @@ export function ShoppingAgentWidget({
                           <button
                             className="sfagent-dismiss"
                             disabled={runningIndex !== null}
-                            onClick={() => dismissAction(index)}
+                            onClick={() => updateEntry(index, { actionDismissed: true })}
                             type="button"
                           >
                             Not now
@@ -559,7 +609,10 @@ function ProductCard({
           {product.title}
         </Link>
         <p className="sfagent-product-price">
-          <strong>{formatStorefrontMoney(product.price, currency)}</strong>
+          <strong>
+            {product.priceFrom ? "From " : ""}
+            {formatStorefrontMoney(product.price, currency)}
+          </strong>
           {product.compareAtPrice ? (
             <s>{formatStorefrontMoney(product.compareAtPrice, currency)}</s>
           ) : null}
@@ -611,7 +664,9 @@ function ComparisonTable({
             </th>
             {comparison.products.map((product) => (
               <th key={product.id} scope="col">
-                {product.title}
+                <Link className="sfagent-inline-link" href={product.href}>
+                  {product.title}
+                </Link>
               </th>
             ))}
           </tr>
@@ -635,11 +690,11 @@ function ComparisonTable({
 
 /**
  * The money rows carry raw decimals from the catalogue, because the server has
- * no business deciding how a currency reads. The three that are money are named
+ * no business deciding how a currency reads. The ones that are money are named
  * rather than sniffed, so a future row of numbers is not silently reformatted as
  * taka.
  */
-const COMPARISON_MONEY_ROWS = new Set(["Price", "Was", "You save"]);
+const COMPARISON_MONEY_ROWS = new Set(["Price", "Price from", "Was", "You save"]);
 
 function formatComparisonValue(label: string, value: string, currency: string) {
   if (!COMPARISON_MONEY_ROWS.has(label) || value === "—") {
@@ -711,7 +766,66 @@ function OrderReceipt({ order }: { order: ShoppingAgentOrderReceipt }) {
  */
 function toHistory(entries: ChatEntry[]): ShoppingAgentMessage[] {
   return entries
-    .filter((entry) => entry.role === "user" || entry.reply)
+    .slice(1)
     .slice(-HISTORY_TURNS)
-    .map((entry) => ({ content: entry.content.slice(0, 2000), role: entry.role }));
+    .map((entry) => {
+      const shown = entry.reply?.products.length
+        ? entry.reply.products
+        : (entry.reply?.comparison?.products ?? []);
+
+      return {
+        content: entry.content.slice(0, 2000),
+        note: proposalNote(entry)?.slice(0, 2000),
+        role: entry.role,
+        shown: shown.map(({ id, title }) => ({ id, title: title.slice(0, 300) }))
+      };
+    });
+}
+
+/** What became of the change this message offered. */
+function proposalNote({ actionDismissed, actionOutcome, reply }: ChatEntry) {
+  if (!reply?.action) {
+    return undefined;
+  }
+
+  if (actionOutcome) {
+    return `they pressed Confirm: ${actionOutcome.text}`;
+  }
+
+  return actionDismissed
+    ? "they pressed Not now on what you proposed"
+    : `still waiting for them to press Confirm: ${JSON.stringify(reply.action)}`;
+}
+
+/**
+ * Whether a later message offers this same change, or a newer version of the
+ * order. Two live Confirm buttons for one thing is how it gets done twice.
+ */
+function isOfferedAgain(entries: ChatEntry[], index: number) {
+  const entry = entries[index];
+  const action = entry?.reply?.action;
+
+  if (!action || entry.actionOutcome) {
+    return false;
+  }
+
+  return entries.slice(index + 1).some((later) => {
+    const next = later.reply?.action;
+
+    return (
+      (action.type === "place_order" && next?.type === "place_order") ||
+      JSON.stringify(next) === JSON.stringify(action)
+    );
+  });
+}
+
+/** The product page this is, on a subdomain, a custom domain and the path form alike. */
+function readProductSlug(pathname: string) {
+  const slug = /\/products\/([^/]+)\/?$/.exec(pathname)?.[1];
+
+  try {
+    return slug ? decodeURIComponent(slug) : undefined;
+  } catch {
+    return undefined;
+  }
 }

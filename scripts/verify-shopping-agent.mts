@@ -37,7 +37,9 @@
  * Covers:
  * - the tool list, descriptions, args schemas and runners agreeing;
  * - tool args being parsed rather than trusted: bad limits clamped, unknown
- *   sorts defaulted, unknown tools dropped from a plan;
+ *   sorts defaulted, a null price never read as zero, unknown tools dropped;
+ * - one bad field costing that field and not the turn;
+ * - the conversation carrying what was on screen and what was confirmed;
  * - the row limit staying below the storefront listing's own page size;
  * - the order body being a strict narrowing of `checkoutSchema`, so a proposal
  *   that parses is one `createCheckoutOrder` can already execute;
@@ -64,13 +66,20 @@ import { PLAN_FEATURE_KEYS } from "../apps/web/src/modules/billing/plan-features
 import { checkoutSchema } from "../apps/web/src/modules/checkout/checkout.schema";
 import {
   classifyShoppingAgentMessage,
+  readComparedQueries,
   readShoppingBudget,
   readShoppingQuery,
-  SHOPPING_AGENT_INTENTS
+  readShownPosition,
+  refersToOneProduct,
+  SHOPPING_AGENT_INTENTS,
+  shopperLanguage,
+  translateShoppingQuery
 } from "../apps/web/src/modules/shopping-agent/shopping-agent-intent";
 import {
   buildShoppingAgentAnswerPrompt,
+  buildShoppingAgentPlanPrompt,
   buildShoppingAgentSystemPrompt,
+  MAX_TOOLS_PER_TURN,
   readShoppingAgentAction,
   readShoppingAgentAnswer,
   readShoppingAgentPlan
@@ -78,6 +87,8 @@ import {
 import {
   SHOPPING_AGENT_ACTION_LABELS,
   SHOPPING_AGENT_ACTION_WEIGHTS,
+  SHOPPING_AGENT_COMPARE_LIMIT,
+  SHOPPING_AGENT_ROW_DEFAULT,
   SHOPPING_AGENT_ROW_LIMIT,
   SHOPPING_AGENT_TOOL_DESCRIPTIONS,
   SHOPPING_AGENT_TOOLS,
@@ -97,7 +108,8 @@ const source = {
   prompt: read("shopping-agent-prompt.ts"),
   schema: read("shopping-agent.schema.ts"),
   service: read("shopping-agent.service.ts"),
-  tools: read("shopping-agent-tools.ts")
+  tools: read("shopping-agent-tools.ts"),
+  widget: read("components/shopping-agent-widget.tsx")
 };
 
 const checkoutRoute = readFileSync(
@@ -174,30 +186,51 @@ check(
 
 console.log("\n=== Tool arguments are parsed, not trusted ===");
 
-const overLimit = shoppingAgentToolArgSchemas.search_products.safeParse({ limit: 500 });
+const searchArgs = shoppingAgentToolArgSchemas.search_products;
 
-check("a limit above the ceiling is refused", overLimit.success === false);
 check(
-  "a missing limit becomes the default",
-  shoppingAgentToolArgSchemas.search_products.parse({}).limit > 0
+  "a limit above the ceiling becomes the ceiling",
+  searchArgs.parse({ limit: 500 }).limit === SHOPPING_AGENT_ROW_LIMIT
 );
 check(
-  "a sort outside the vocabulary is refused rather than passed through",
-  shoppingAgentToolArgSchemas.search_products.safeParse({ sort: "by-vibes" }).success === false
+  "a missing or nonsense limit becomes the default",
+  [{}, { limit: null }, { limit: "lots" }, { limit: 0 }].every(
+    (args) => searchArgs.parse(args).limit === SHOPPING_AGENT_ROW_DEFAULT
+  )
 );
 check(
-  "a negative price is refused",
-  shoppingAgentToolArgSchemas.search_products.safeParse({ maxPrice: -5 }).success === false
+  "a sort outside the vocabulary is the default one rather than a refused search",
+  searchArgs.parse({ sort: "by-vibes" }).sort === "relevance" &&
+    searchArgs.parse({ sort: null }).sort === "relevance"
+);
+check(
+  "a null, empty, zero or negative price is no price at all, never a ceiling of nothing",
+  [null, "", 0, -5, "any"].every(
+    (maxPrice) => searchArgs.parse({ maxPrice, query: "bag" }).maxPrice === undefined
+  )
+);
+check(
+  "a price written with its currency is read",
+  searchArgs.parse({ maxPrice: "2,000 BDT" }).maxPrice === 2000
+);
+check(
+  "a null beside a good argument costs only itself",
+  searchArgs.parse({ availability: null, categorySlug: null, maxPrice: 900, query: "bag" })
+    .query === "bag"
 );
 check(
   "a comparison of one product is refused",
   shoppingAgentToolArgSchemas.compare_products.safeParse({ productIds: ["a"] }).success === false
 );
 check(
-  "a comparison wider than the table is refused",
-  shoppingAgentToolArgSchemas.compare_products.safeParse({
-    productIds: ["a", "b", "c", "d", "e"]
-  }).success === false
+  "a comparison of one product with itself is refused",
+  shoppingAgentToolArgSchemas.compare_products.safeParse({ productIds: ["a", "a"] }).success ===
+    false
+);
+check(
+  "a comparison wider than the table is cut to fit it",
+  shoppingAgentToolArgSchemas.compare_products.parse({ productIds: ["a", "b", "c", "d", "e"] })
+    .productIds.length === SHOPPING_AGENT_COMPARE_LIMIT
 );
 check(
   "product_details without an id is refused",
@@ -232,6 +265,57 @@ check(
       { args: { productId: "b" }, tool: "product_details" }
     ]
   }).tools.length === 2
+);
+check(
+  "two searches for two things both survive, so both halves of a comparison are looked up",
+  readShoppingAgentPlan({
+    tools: [
+      { args: { query: "handbag" }, tool: "search_products" },
+      { args: { query: "crossbody bag" }, tool: "search_products" }
+    ]
+  }).tools.length === 2
+);
+check(
+  "a null reply does not cost the tools beside it",
+  readShoppingAgentPlan({
+    action: null,
+    reply: null,
+    tools: [{ args: null, tool: "store_info" }]
+  }).tools.length === 1
+);
+check(
+  "a bare tool call is read as what it plainly is",
+  readShoppingAgentPlan({ args: { query: "bag" }, tool: "search_products" }).tools[0]?.args
+    .query === "bag" && readShoppingAgentPlan({ tools: "store_info" }).tools.length === 1
+);
+check(
+  "a plan that asks for too much is cut short, not thrown away",
+  readShoppingAgentPlan({
+    tools: Array.from({ length: 9 }, (_, index) => ({
+      args: { query: `q${index}` },
+      tool: "search_products"
+    }))
+  }).tools.length === MAX_TOOLS_PER_TURN
+);
+
+const overfull = readShoppingAgentAnswer({
+  answer: "Here you go.",
+  compareIds: null,
+  followUps: ["a", "b", "c", "d", "x".repeat(200)],
+  productIds: Array.from({ length: 20 }, (_, index) => `p${index}`)
+});
+
+check(
+  "an answer with too many products, chips or a null list keeps its words and is trimmed",
+  overfull?.answer === "Here you go." &&
+    overfull.productIds.length === SHOPPING_AGENT_ROW_LIMIT &&
+    overfull.followUps.length === 3 &&
+    overfull.compareIds.length === 0
+);
+check(
+  "an action with no sentence is still an answer",
+  readShoppingAgentAnswer({ action: { productId: "p", type: "add_to_cart" } })?.action?.type ===
+    "add_to_cart"
 );
 check(
   "garbage is an empty plan rather than a thrown turn",
@@ -314,6 +398,41 @@ check(
   }) === null
 );
 
+check(
+  "a field the customer never mentioned, sent as null, does not cost the order",
+  readShoppingAgentAction({
+    body: { ...VALID_ORDER, city: null, couponCode: null, email: "", postalCode: null },
+    type: "place_order"
+  })?.type === "place_order"
+);
+
+const banglaPhone = readShoppingAgentAction({
+  body: { ...VALID_ORDER, phone: "০১৭১২৩৪৫৬৭৮" },
+  type: "place_order"
+});
+
+check(
+  "a phone number typed in Bangla digits is one the checkout accepts",
+  banglaPhone?.type === "place_order" && banglaPhone.body.phone === "01712345678"
+);
+
+const halfAnOrder = readShoppingAgentAnswer({
+  action: { body: { ...VALID_ORDER, addressLine1: "x", phone: null }, type: "place_order" },
+  answer: "Press Confirm."
+});
+
+check(
+  "an order that cannot be offered says which details are missing",
+  halfAnOrder?.action === null &&
+    ["addressLine1", "phone"].every((field) => halfAnOrder.rejected?.includes(field)),
+  JSON.stringify(halfAnOrder?.rejected)
+);
+check(
+  "and the shopper is told, rather than left looking for the button",
+  source.service.includes("rejectedProposalWarning(answer.rejected") &&
+    source.service.includes("rejectedProposalWarning(plan.rejected")
+);
+
 // The model must not be able to name a price, a total or a discount. Those come
 // off the shop's own rows inside the checkout transaction; a body carrying them
 // would be a price the conversation chose.
@@ -338,8 +457,9 @@ check(
   agentKeys.filter((key) => !checkoutKeys.includes(key)).join(", ")
 );
 check(
-  "and drops exactly the four a shopper cannot type into a chat",
-  dropped.join(",") === "orderBumpProductId,paymentNote,submissionId,verificationCode",
+  "and drops exactly what a shopper cannot type into a chat, the other basket and their points included",
+  dropped.join(",") ===
+    "checkoutScope,loyaltyOptIn,loyaltyPoints,loyaltyToken,orderBumpProductId,paymentNote,submissionId,verificationCode",
   dropped.join(", ")
 );
 
@@ -363,7 +483,12 @@ check(
 
 console.log("\n=== The prompt ===");
 
-const system = buildShoppingAgentSystemPrompt({ currency: "BDT", storeName: "Worzen" });
+const system = buildShoppingAgentSystemPrompt({
+  categories: ["Bags", "Footwear"],
+  currency: "BDT",
+  storeName: "Worzen"
+});
+const turn = { cartSummary: "empty", history: [], language: "en" as const };
 
 check(
   "the system prompt names every tool",
@@ -379,6 +504,10 @@ check(
   system.includes("You cannot buy anything yourself")
 );
 check("the model is told never to invent a product", system.includes("Never invent a product"));
+check(
+  "the model is told what the shop sells, so it does not offer what it does not",
+  system.includes("Bags, Footwear")
+);
 check("the model is told never to guess a variant", system.includes("Never guess a variant"));
 check(
   "the model is told to answer in the shopper's language",
@@ -389,6 +518,35 @@ check(
   system.includes("Never fill an order field")
 );
 
+const inConversation = buildShoppingAgentPlanPrompt({
+  ...turn,
+  currentProduct: { title: "Silk saree" },
+  history: [
+    {
+      content: "Here are two bags.",
+      note: "they pressed Confirm: Tote is in your cart.",
+      role: "assistant",
+      shown: [
+        { id: "prod_tote", title: "Tote" },
+        { id: "prod_clutch", title: "Clutch" }
+      ]
+    }
+  ],
+  language: "bn",
+  question: "২য়টা যোগ করুন"
+});
+
+check(
+  "the model is told what was on screen, in order and with ids, so 'the second one' is one",
+  inConversation.includes("2. Clutch [id prod_clutch]")
+);
+check("and what the shopper confirmed", inConversation.includes("Tote is in your cart"));
+check("and the product page they have open", inConversation.includes("Silk saree"));
+check(
+  "the language is the last thing said, because a small model forgets it",
+  inConversation.trimEnd().split("\n").at(-1)?.includes("Bangla") === true
+);
+
 const bigRows = Array.from({ length: 400 }, (_, index) => ({
   id: `prod-${index}`,
   title: "A reasonably long product title to pad the payload out"
@@ -397,8 +555,7 @@ const bigRows = Array.from({ length: 400 }, (_, index) => ({
 check(
   "an oversized observation is truncated before it reaches the model",
   buildShoppingAgentAnswerPrompt({
-    cartSummary: "empty",
-    history: [],
+    ...turn,
     observations: [{ args: {}, result: bigRows, tool: "search_products" }],
     question: "what do you have?"
   }).includes("truncated")
@@ -406,8 +563,7 @@ check(
 check(
   "a failed tool is reported to the model rather than hidden",
   buildShoppingAgentAnswerPrompt({
-    cartSummary: "empty",
-    history: [],
+    ...turn,
     observations: [
       { args: {}, error: "search_products could not be read.", tool: "search_products" }
     ],
@@ -417,8 +573,8 @@ check(
 check(
   "the cart is in front of the model on every turn",
   buildShoppingAgentAnswerPrompt({
+    ...turn,
     cartSummary: "2x Silk saree (lineId abc) — subtotal 4200.00 BDT before delivery",
-    history: [],
     observations: [],
     question: "how much is delivery?"
   }).includes("lineId abc")
@@ -429,7 +585,20 @@ console.log("\n=== The guided assistant ===");
 const INTENT_CASES: Array<[string, (typeof SHOPPING_AGENT_INTENTS)[number]]> = [
   ["What is in my cart?", "cart"],
   ["আমার কার্টে কী আছে?", "cart"],
-  ["how much is the delivery charge", "checkout"],
+  ["how much is the delivery charge", "delivery"],
+  ["ডেলিভারি চার্জ কত?", "delivery"],
+  ["can I pay with bKash", "delivery"],
+  ["ব্যাগ দেখান", "browse"],
+  ["canvas bag", "browse"],
+  ["Add Canvas Tote Bag to my cart", "add"],
+  ["প্রথমটা কার্টে যোগ করুন", "add"],
+  ["Show me your best sellers", "popular"],
+  ["বেশি বিক্রি হওয়া পণ্য দেখান", "popular"],
+  ["notun ki ache", "newest"],
+  ["আরও কম দামে দেখান", "cheapest"],
+  ["2000 takar niche bag dekhan", "browse"],
+  ["হ্যাঁ", "yes"],
+  ["ok show me bags", "browse"],
   ["আমি অর্ডার করতে চাই", "checkout"],
   ["what categories do you have", "categories"],
   ["তোমাদের ক্যাটাগরি কী কী?", "categories"],
@@ -438,7 +607,9 @@ const INTENT_CASES: Array<[string, (typeof SHOPPING_AGENT_INTENTS)[number]]> = [
   ["show me your cheapest sarees", "cheapest"],
   ["কম দামে শাড়ি দেখাও", "cheapest"],
   ["I need a red cotton shirt", "browse"],
-  ["hello", "browse"]
+  ["hello", "greeting"],
+  ["আসসালামু আলাইকুম", "greeting"],
+  ["hi do you have bags", "browse"]
 ];
 
 for (const [message, expected] of INTENT_CASES) {
@@ -460,6 +631,13 @@ const BUDGET_CASES: Array<[string, { maxPrice?: number; minPrice?: number }]> = 
   ["৩০০০ টাকার নিচে হেডফোন", { maxPrice: 3000 }],
   ["শাড়ি ২০০০ থেকে ৫০০০", { maxPrice: 5000, minPrice: 2000 }],
   ["a saree for 4500 taka", { maxPrice: 4500 }],
+  ["২০০০ টাকার উপরে কী আছে", { minPrice: 2000 }],
+  ["2000 takar niche bag", { maxPrice: 2000 }],
+  ["1500 er moddhe shirt", { maxPrice: 1500 }],
+  ["bag under 2k", { maxPrice: 2000 }],
+  ["৫ হাজার টাকার মধ্যে ঘড়ি", { maxPrice: 5000 }],
+  ["bag under 2,500", { maxPrice: 2500 }],
+  ["iphone 15", {}],
   ["show me a red shirt", {}]
 ];
 
@@ -483,6 +661,85 @@ check(
   "a message that was all scaffolding leaves no query at all",
   readShoppingQuery("show me something cheap please") === ""
 );
+check(
+  "Bangla words reach the search whole, vowel signs and all",
+  readShoppingQuery("২০০০ টাকার মধ্যে চামড়ার ব্যাগ দেখান") === "চামড়ার ব্যাগ",
+  readShoppingQuery("২০০০ টাকার মধ্যে চামড়ার ব্যাগ দেখান")
+);
+check(
+  "Bangla typed in English letters loses its scaffolding too",
+  readShoppingQuery("2000 takar niche bag dekhan") === "bag",
+  readShoppingQuery("2000 takar niche bag dekhan")
+);
+
+for (const [words, expected] of [
+  ["চামড়ার ব্যাগ", "leather bag"],
+  ["শাড়িগুলো", "saree"],
+  ["juta", "shoe"],
+  ["fridge", null],
+  ["ফ্রিজ", null]
+] as const) {
+  check(
+    `"${words}" is searched for in English as ${JSON.stringify(expected)}`,
+    translateShoppingQuery(words) === expected,
+    JSON.stringify(translateShoppingQuery(words))
+  );
+}
+
+check(
+  "the two halves of a comparison are read apart",
+  readComparedQueries("compare leather handbag and crossbody bag").join("|") ===
+    "leather handbag|crossbody bag" && readComparedQueries("compare these two").length === 0,
+  readComparedQueries("compare leather handbag and crossbody bag").join("|")
+);
+check(
+  "'the second one' and 'প্রথমটা' are positions on screen, and one past the end is none",
+  readShownPosition("add the second one", 3) === 1 &&
+    readShownPosition("প্রথমটা যোগ করুন", 3) === 0 &&
+    readShownPosition("২য়টা", 3) === 1 &&
+    readShownPosition("the third one", 2) === null
+);
+check(
+  "'this' points at the open product and a named one does not",
+  refersToOneProduct("is this in stock") &&
+    refersToOneProduct("eta ki ache") &&
+    !refersToOneProduct("leather bag with zip")
+);
+check(
+  "the answer is in the language asked in, English letters or not",
+  shopperLanguage("শাড়ি আছে?") === "bn" &&
+    shopperLanguage("delivery charge koto?") === "bn" &&
+    shopperLanguage("a shirt under 1500 taka") === "en" &&
+    shopperLanguage("do you have a jute bag") === "en"
+);
+check(
+  "a one-word reply keeps the language of the conversation",
+  shopperLanguage("L", ["এই শার্টটা দেখান"]) === "bn" && shopperLanguage("L", ["hello"]) === "en"
+);
+
+// Every button the guide offers is a message it will be sent. "Show me your best
+// sellers" used to be searched for as "sellers".
+for (const [chip, intent] of [
+  ["What do you sell?", "categories"],
+  ["আপনারা কী কী বিক্রি করেন?", "categories"],
+  ["Show me your best sellers", "popular"],
+  ["Show me your cheapest items", "cheapest"],
+  ["সবচেয়ে কম দামের পণ্য দেখান", "cheapest"],
+  ["Show me something cheaper", "cheapest"],
+  ["Compare the first two", "compare"],
+  ["প্রথম দুটির তুলনা করুন", "compare"],
+  ["What is the delivery charge?", "delivery"],
+  ["What is in my cart?", "cart"],
+  ["আমার কার্টে কী আছে?", "cart"]
+] as const) {
+  check(
+    `its own button "${chip}" → ${intent}, with nothing left over to search for`,
+    source.guide.includes(chip) &&
+      classifyShoppingAgentMessage(chip) === intent &&
+      (intent === "categories" || intent === "delivery" || readShoppingQuery(chip) === ""),
+    `${classifyShoppingAgentMessage(chip)} "${readShoppingQuery(chip)}"`
+  );
+}
 
 console.log("\n=== Reuse: no second commerce system ===");
 
@@ -524,8 +781,35 @@ check(
   source.service.includes("if (!replayed)")
 );
 check(
-  "one submission id is minted per confirmed press, so a double tap buys once",
-  source.service.includes("submissionId: randomUUID()")
+  "the submission id belongs to the proposal, so a second press finds the first order",
+  source.service.includes(
+    'submissionId: offered?.action.type === "place_order" ? randomUUID() : null'
+  ) &&
+    source.service.includes("submissionId: submissionId ?? randomUUID()") &&
+    source.widget.includes("submissionId: reply.submissionId")
+);
+check(
+  "the order card is priced by the functions checkout charges by",
+  source.service.includes("resolveShippingCharge(") &&
+    source.service.includes("quoteCheckoutDiscounts(")
+);
+check(
+  "a dropped connection is a message in the chat, not the shop's error page",
+  (source.widget.match(/unstable_rethrow\(error\)/g) ?? []).length === 3
+);
+check(
+  "a database error is never read out to a shopper",
+  source.service.includes("error.constructor === Error")
+);
+check(
+  "a product's options are on the search line, with the ids a cart needs",
+  source.catalog.includes("options: optionSummary(variants)") &&
+    source.catalog.includes("getStoreVariantOptions(")
+);
+check(
+  "a search that finds nothing says so and brings back what the shop does sell",
+  source.catalog.includes("This shop does not sell that.") &&
+    source.catalog.includes("otherProducts")
 );
 check(
   "a shop that verifies phone numbers is handed to the checkout page rather than bypassed",
@@ -644,7 +928,7 @@ check(
   // Symmetrical to the coupon, bundle and blocklist gates: a lapsed store has to
   // be able to take a public assistant off its own storefront.
   "switching it OFF is never gated",
-  !source.actions.includes("requirePlanFeature(store.id, \"ai_shopping_agent\");\n    const view")
+  !source.actions.includes('requirePlanFeature(store.id, "ai_shopping_agent");\n    const view')
 );
 
 const aiPlans = PLAN_CATALOG.filter((plan) => plan.features.includes("ai_shopping_agent"))

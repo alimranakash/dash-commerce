@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
-import { ZodError } from "zod";
+import { z, ZodError } from "zod";
 import { readClientIp } from "../../lib/request-ip";
 import { saveShoppingAgentSettings } from "../ai-provider/ai-provider.service";
 import type { AiSettingsView } from "../ai-provider/ai-provider.schema";
@@ -62,8 +62,10 @@ export async function askShoppingAgentAction(input: {
       answer: "This shop is not available right now.",
       comparison: null,
       followUps: [],
+      handoffHref: null,
       products: [],
       source: "guided",
+      submissionId: null,
       warnings: []
     };
   }
@@ -91,8 +93,10 @@ export async function askShoppingAgentAction(input: {
           : "Something went wrong looking that up. Try asking again.",
       comparison: null,
       followUps: [],
+      handoffHref: null,
       products: [],
       source: "guided",
+      submissionId: null,
       warnings: []
     };
   }
@@ -116,6 +120,7 @@ export async function askShoppingAgentAction(input: {
 export async function runShoppingAgentActionAction(input: {
   action: unknown;
   storeSlug: string;
+  submissionId: string | null;
 }): Promise<ShoppingAgentActionResult> {
   const store = await resolveAgentStore(input.storeSlug);
 
@@ -151,7 +156,10 @@ export async function runShoppingAgentActionAction(input: {
     basePath,
     clientIp: readClientIp(requestHeaders),
     gaCookie: cookieStore.get("_ga")?.value,
-    store
+    store,
+    // Names one proposal and nothing else, so anything that is not one of the
+    // ids this module mints is treated as no id.
+    submissionId: z.uuid().safeParse(input.submissionId).data ?? null
   });
 
   if (result.ok) {

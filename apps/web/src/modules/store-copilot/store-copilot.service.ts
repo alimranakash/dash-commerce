@@ -4,6 +4,7 @@ import {
   requestGeminiCompletion,
   requestOpenAiCompletion
 } from "../ai-provider/ai-provider-client";
+import { ZodError } from "zod";
 import { AI_PROVIDER_META } from "../ai-provider/ai-provider.schema";
 import { resolveAiProvider, type ResolvedAiProvider } from "../ai-provider/ai-provider.service";
 import {
@@ -12,18 +13,22 @@ import {
   updateAiProduct,
   type AiActor
 } from "../ai/ai-actions.service";
+import { dashboardClock } from "../analytics/dashboard-revenue";
 import { hasPlanFeature } from "../billing/subscription-limits";
 import { consumeAiApiToken } from "../ai/ai-rate-limit";
 import { AiApiRouteError } from "../ai/ai-route";
 import { CouponError } from "../coupons/coupon.service";
 import { getOrderByIdForStore } from "../orders/order.service";
 import { getProductByIdForStore } from "../products/product.repository";
+import { getStoreVariantOptions } from "../products/product-variants.service";
 import { getStoreIdentityById } from "../stores/store.repository";
 import { composeStoreCopilotBriefing } from "./store-copilot-briefing";
+import { isBanglaQuestion } from "./store-copilot-intent";
 import {
   buildStoreCopilotAnswerPrompt,
   buildStoreCopilotPlanPrompt,
   buildStoreCopilotSystemPrompt,
+  findUnsupportedFigures,
   readStoreCopilotAnswer,
   readStoreCopilotPlan
 } from "./store-copilot-prompt";
@@ -35,7 +40,8 @@ import {
   type StoreCopilotActionPreview,
   type StoreCopilotAskInput,
   type StoreCopilotMessage,
-  type StoreCopilotReply
+  type StoreCopilotReply,
+  type StoreCopilotTool
 } from "./store-copilot.schema";
 
 /**
@@ -60,12 +66,9 @@ import {
  *
  * ## Who may use it
  *
- * StoreIM AI is a paid entitlement, and the gate here is the same one
- * `canGenerateProductContent` applies, so both AI surfaces answer the question
- * identically: a store qualifies through **its own provider key**, or through a
- * **plan that grants `ai`**. A key the seller bought is never plan-gated — they
- * are paying the model bill — while the deterministic briefing is what the
- * platform sells, so it is what the plan buys. A store with neither is told so
+ * StoreIM AI is a paid entitlement, and the plan's `ai_copilot` key is the only
+ * thing that grants it. A provider key of the store's own decides who writes
+ * the answer and is never a second way in. A store without the plan is told so
  * rather than quietly answered.
  *
  * ## Why the fallback is not an error path
@@ -78,9 +81,6 @@ import {
 
 /** Two provider calls per turn at most, so the bucket is charged for both. */
 const TURN_COST = 2;
-
-/** Tool reads per turn. The plan schema already caps the model's ask at four. */
-const MAX_TOOLS_PER_TURN = 4;
 
 /** Shown to a store whose plan does not include the copilot, on the page and in the chat. */
 export const STORE_COPILOT_LOCKED_MESSAGE =
@@ -194,11 +194,14 @@ async function answerWithProvider(params: {
 }): Promise<StoreCopilotReply> {
   const { history, provider, question, storeId } = params;
   const store = await getStoreIdentityById(storeId);
+  // The dashboard's own clock, so the copilot's "today" is the day the sales
+  // figures it reads were counted on.
+  const { timeZone, today } = dashboardClock(store?.timezone);
   const system = buildStoreCopilotSystemPrompt({
     currency: store?.currency ?? "BDT",
     storeName: store?.name ?? "this store",
-    timezone: store?.timezone ?? "Asia/Dhaka",
-    today: todayInTimezone(store?.timezone ?? "Asia/Dhaka")
+    timezone: timeZone,
+    today
   });
   const call = provider.provider === "gemini" ? requestGeminiCompletion : requestOpenAiCompletion;
   const source = provider.provider;
@@ -225,7 +228,11 @@ async function answerWithProvider(params: {
   if (plan.action && plan.tools.length === 0) {
     return finalise({
       action: plan.action,
-      answer: plan.reply ?? "Here is the change I can make. Read it and confirm if it is right.",
+      answer:
+        plan.reply ??
+        (isBanglaQuestion(question)
+          ? "এই পরিবর্তনটি করা যাবে। দেখে নিন, ঠিক থাকলে Confirm করুন।"
+          : "Here is the change I can make. Read it and confirm if it is right."),
       followUps: [],
       source,
       storeId,
@@ -234,7 +241,9 @@ async function answerWithProvider(params: {
     });
   }
 
-  if (plan.tools.length === 0 && plan.reply) {
+  // A reply beside a proposal that could not be used promises a button that will
+  // not be there, so that turn goes on to the second one instead.
+  if (plan.tools.length === 0 && plan.reply && !plan.actionRejected) {
     return finalise({
       action: null,
       answer: plan.reply,
@@ -242,21 +251,20 @@ async function answerWithProvider(params: {
       source,
       storeId,
       used: [],
-      warnings: []
+      warnings: figureWarnings(plan.reply, [history, question, today])
     });
   }
 
-  const calls = plan.tools.slice(0, MAX_TOOLS_PER_TURN);
-  const observations: StoreCopilotObservation[] = calls.length
-    ? await Promise.all(calls.map((entry) => runStoreCopilotTool(storeId, entry.tool, entry.args)))
+  const observations: StoreCopilotObservation[] = plan.tools.length
+    ? await Promise.all(plan.tools.map((entry) => runStoreCopilotTool(storeId, entry.tool, entry.args)))
     : [await runStoreCopilotTool(storeId, "store_overview", {})];
-  const used = observations.map((observation) => observation.tool);
+  const used = [...new Set(observations.map((observation) => observation.tool))];
 
   const answerText = await call({
     apiKey: provider.apiKey,
     model: provider.model,
     system,
-    user: buildStoreCopilotAnswerPrompt({ history, observations, question })
+    user: buildStoreCopilotAnswerPrompt({ history, observations, question, timezone: timeZone })
   });
   const answerJson = parseJsonObject(answerText);
   const answer = answerJson ? readStoreCopilotAnswer(answerJson) : null;
@@ -274,11 +282,44 @@ async function answerWithProvider(params: {
     source,
     storeId,
     used,
-    warnings: observations
-      .filter((observation) => observation.error)
-      .map((observation) => `${observation.tool} could not be read, so it is not in this answer.`)
+    warnings: [
+      ...[
+        ...new Set(
+          observations
+            .filter((observation) => observation.error)
+            .map((observation) => TOOL_FAILURE_LABELS[observation.tool])
+        )
+      ].map((label) => `${label} could not be read just now, so this answer does not include it.`),
+      ...(answer.actionRejected
+        ? [
+            "A change was suggested with details this page cannot apply, so there is nothing to confirm. Ask again with the exact product, order or discount."
+          ]
+        : []),
+      ...figureWarnings(answer.answer, [observations, history, question, today])
+    ]
   });
 }
+
+/** One line naming each figure the answer did not get from the store's data. */
+function figureWarnings(answer: string, given: unknown[]) {
+  const figures = findUnsupportedFigures(answer, given);
+
+  return figures.length
+    ? [
+        `${figures.map((figure) => figure.toLocaleString("en-US")).join(", ")} is not in the store data this answer was written from. The AI may have worked it out, or got it wrong: check it on the dashboard before relying on it.`
+      ]
+    : [];
+}
+
+const TOOL_FAILURE_LABELS: Record<StoreCopilotTool, string> = {
+  list_customers: "Your customer list",
+  list_inventory: "Your stock",
+  list_orders: "Your order list",
+  list_products: "Your product list",
+  sales_report: "That report",
+  sales_summary: "Your sales for those dates",
+  store_overview: "Your store summary"
+};
 
 async function briefingReply(
   storeId: string,
@@ -317,31 +358,34 @@ async function finalise(
 
   const preview = await describeStoreCopilotAction(storeId, rest.action);
 
-  if (!preview) {
+  if (typeof preview === "string") {
     return {
       ...rest,
       action: null,
       actionPreview: null,
-      warnings: [
-        ...rest.warnings,
-        "A change was suggested for something this store does not have, so it was not offered."
-      ]
+      warnings: [...rest.warnings, preview]
     };
   }
 
   return { ...rest, actionPreview: preview };
 }
 
+const TARGET_MISSING_MESSAGE =
+  "A change was suggested for something this store does not have, so it was not offered.";
+
 /**
  * The proposal in the merchant's vocabulary.
  *
- * Returns null when the action names a target that is not in this store, which
- * is the check that keeps an invented id off the Confirm button.
+ * Returns a sentence instead when the change cannot be made: the target is not
+ * in this store, which is the check that keeps an invented id off the Confirm
+ * button, or it is the price or stock of a product sold by its options. Those
+ * live on the options, so writing the product's own would report success and
+ * change nothing a shopper sees.
  */
 export async function describeStoreCopilotAction(
   storeId: string,
   action: StoreCopilotAction
-): Promise<StoreCopilotActionPreview | null> {
+): Promise<StoreCopilotActionPreview | string> {
   const label = STORE_COPILOT_ACTION_LABELS[action.type];
 
   if (action.type === "create_coupon") {
@@ -357,6 +401,12 @@ export async function describeStoreCopilotAction(
         { label: "Discount", value: describeDiscount(body, currency) },
         ...(body.minSubtotal
           ? [{ label: "Minimum spend", value: `${currency} ${body.minSubtotal}` }]
+          : []),
+        ...(body.maxSubtotal
+          ? [{ label: "Maximum spend", value: `${currency} ${body.maxSubtotal}` }]
+          : []),
+        ...(body.maxDiscountAmount
+          ? [{ label: "Discount capped at", value: `${currency} ${body.maxDiscountAmount}` }]
           : []),
         ...(body.startsAt ? [{ label: "Starts", value: body.startsAt }] : []),
         { label: "Expires", value: body.expiresAt ?? "No end date" },
@@ -376,7 +426,16 @@ export async function describeStoreCopilotAction(
     const product = await getProductByIdForStore(storeId, action.productId);
 
     if (!product) {
-      return null;
+      return TARGET_MISSING_MESSAGE;
+    }
+
+    const { compareAtPrice, price, stockQuantity } = action.body;
+
+    if (
+      [compareAtPrice, price, stockQuantity].some((value) => value !== undefined) &&
+      (await getStoreVariantOptions(storeId)).has(product.id)
+    ) {
+      return `${product.title} is sold in options, each with its own price and stock. Change those on the product's own page.`;
     }
 
     const rows = Object.entries(action.body)
@@ -395,7 +454,7 @@ export async function describeStoreCopilotAction(
   const order = await getOrderByIdForStore(storeId, action.orderId);
 
   if (!order) {
-    return null;
+    return TARGET_MISSING_MESSAGE;
   }
 
   return {
@@ -433,7 +492,17 @@ export async function executeStoreCopilotAction(params: {
     if (action.type === "create_coupon") {
       const created = await createAiCoupon({ actor, body: action.body, storeId });
 
-      return `Coupon ${created.coupon.code} is live.`;
+      // Only a coupon that works now is called live: one can be created switched
+      // off, or to start on a later day.
+      const starts = created.coupon.startsAt;
+
+      if (created.coupon.status !== "ACTIVE") {
+        return `Coupon ${created.coupon.code} is saved, switched off.`;
+      }
+
+      return starts && new Date(starts) > new Date()
+        ? `Coupon ${created.coupon.code} is saved and starts on ${starts.slice(0, 10)}.`
+        : `Coupon ${created.coupon.code} is live.`;
     }
 
     if (action.type === "update_product") {
@@ -468,9 +537,12 @@ export async function executeStoreCopilotAction(params: {
     console.error("[store-copilot] action failed:", error);
 
     throw new StoreCopilotActionError(
-      error instanceof Error && error.message
-        ? error.message
-        : "That change could not be made. Try it from the dashboard page instead."
+      // A ZodError's message is its whole issue list as JSON.
+      error instanceof ZodError
+        ? (error.issues[0]?.message ?? "That change is not valid.")
+        : error instanceof Error && error.message
+          ? error.message
+          : "That change could not be made. Try it from the dashboard page instead."
     );
   }
 }
@@ -513,25 +585,4 @@ function describeDiscount(
 
 function titleCase(value: string) {
   return value.charAt(0) + value.slice(1).toLowerCase();
-}
-
-/**
- * `YYYY-MM-DD` where the merchant is, not where the server is.
- *
- * A coupon "expiring next Friday" written against UTC is a coupon that dies six
- * hours early in Dhaka. `en-CA` is used because it formats as ISO; the timezone
- * is the store's own column, and an unrecognised one falls back rather than
- * throwing inside a chat turn.
- */
-function todayInTimezone(timezone: string) {
-  try {
-    return new Intl.DateTimeFormat("en-CA", {
-      day: "2-digit",
-      month: "2-digit",
-      timeZone: timezone,
-      year: "numeric"
-    }).format(new Date());
-  } catch {
-    return new Date().toISOString().slice(0, 10);
-  }
 }

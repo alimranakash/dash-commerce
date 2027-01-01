@@ -36,7 +36,11 @@ export default async function AiProductContentPage() {
   const [settings, aiEnabled, products] = await Promise.all([
     getAiSettingsView(access.store.id),
     canGenerateProductContent(access.store.id),
-    getProductPageForStore({ storeId: access.store.id, take: PICKER_LIMIT })
+    getProductPageForStore({
+      excludeArchived: true,
+      storeId: access.store.id,
+      take: PICKER_LIMIT
+    })
   ]);
   const provider = settings.defaultProvider;
   // Two different questions: whether the chosen provider has what it needs, and

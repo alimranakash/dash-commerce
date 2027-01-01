@@ -216,6 +216,16 @@ export function ProductForm({
     }
   }
 
+  // A rewritten title leaves a slug that is already there alone. A Bangla title
+  // has no letters a slug can hold, so following it would empty the address.
+  function handleGeneratedTitle(value: string) {
+    setTitle(value);
+
+    if (!slugTouched) {
+      setSlug((current) => current || normalizeSlug(value));
+    }
+  }
+
   async function quickCreateCategory(name: string): Promise<TaxonomyOption | null> {
     setCategoryMessage(null);
     setCreatingCategory(true);
@@ -296,7 +306,8 @@ export function ProductForm({
                   field="title"
                   getContext={draftContext}
                   label="Title"
-                  onGenerated={handleTitleChange}
+                  onGenerated={handleGeneratedTitle}
+                  value={title}
                 />
                 <input
                   aria-label="Title"
@@ -704,21 +715,24 @@ function FieldHeading({
   field,
   getContext,
   label,
-  onGenerated
+  onGenerated,
+  value
 }: {
   aiEnabled: boolean;
   field: ProductContentField;
   getContext: () => ProductContentDraftContext | null;
   label: string;
   onGenerated: (value: string) => void;
+  value: string;
 }) {
   return (
     <span className="ai-field-head">
       <span className="ai-field-label">{label}</span>
       <GenerateWithAiButton
-        disabled={!aiEnabled}
+        currentValue={value}
         field={field}
         getContext={getContext}
+        locked={!aiEnabled}
         onGenerated={onGenerated}
       />
     </span>
@@ -778,6 +792,7 @@ function AiField({
         getContext={getContext}
         label={meta.label}
         onGenerated={onChange}
+        value={value}
       />
       {richText ? (
         <ProductDescriptionEditor

@@ -431,23 +431,68 @@ export type StoreVariantOption = {
   title: string;
 };
 
+export type VariantInventoryRow = {
+  id: string;
+  lowStockThreshold: number;
+  productId: string;
+  productTitle: string;
+  stockQuantity: number;
+  title: string;
+};
+
+/**
+ * Options as stock, lowest first: `getInventoryPageForStore` for the products
+ * whose stock is on their options, where the product's own figure is not what
+ * anyone buys from. Same filters, same archived products left out.
+ */
+export async function getVariantInventory(params: {
+  filter: "all" | "low" | "out";
+  storeId: string;
+  take: number;
+}): Promise<VariantInventoryRow[]> {
+  await ensureProductVariantSchema();
+
+  const condition = {
+    all: "",
+    low: 'AND v."stockQuantity" <= v."lowStockThreshold"',
+    out: 'AND v."stockQuantity" <= 0'
+  }[params.filter];
+  const rows = await prisma.$queryRawUnsafe<VariantInventoryRow[]>(
+    `SELECT v."id", v."productId", v."title", p."title" AS "productTitle", v."stockQuantity", v."lowStockThreshold"
+     FROM ${tableName("ProductVariant")} v
+     JOIN ${tableName("Product")} p ON p."id" = v."productId" AND p."storeId" = v."storeId"
+     WHERE v."storeId" = $1 AND v."status" = 'ACTIVE' AND p."status" <> 'ARCHIVED' ${condition}
+     ORDER BY v."stockQuantity" ASC, v."id" ASC
+     LIMIT $2`,
+    params.storeId,
+    params.take
+  );
+
+  return rows.map((row) => ({
+    ...row,
+    lowStockThreshold: Number(row.lowStockThreshold ?? 0),
+    stockQuantity: Number(row.stockQuantity ?? 0)
+  }));
+}
+
 /**
  * Every sellable variant in the store, in one query.
  *
  * The dashboard's manual order form has to offer options for whichever products
  * the seller picks, and it cannot know which those are before it renders — so
  * asking per product would mean one round trip per catalog row. Grouped by
- * product id on the caller's side.
+ * product id on the caller's side. A caller that does know names them.
  */
-export async function getStoreVariantOptions(storeId: string) {
+export async function getStoreVariantOptions(storeId: string, productIds?: string[]) {
   await ensureProductVariantSchema();
 
   const rows = await prisma.$queryRawUnsafe<Array<Omit<StoreVariantOption, "options"> & { options: unknown }>>(
     `SELECT "id", "productId", "title", "sku", "barcode", "imageUrl", "options", "price", "stockQuantity", "continueSelling"
      FROM ${tableName("ProductVariant")}
-     WHERE "storeId" = $1 AND "status" = 'ACTIVE'
+     WHERE "storeId" = $1 AND "status" = 'ACTIVE' ${productIds ? 'AND "productId" = ANY($2::text[])' : ""}
      ORDER BY "productId" ASC, "position" ASC, "createdAt" ASC`,
-    storeId
+    storeId,
+    ...(productIds ? [productIds] : [])
   );
   const byProductId = new Map<string, StoreVariantOption[]>();
 

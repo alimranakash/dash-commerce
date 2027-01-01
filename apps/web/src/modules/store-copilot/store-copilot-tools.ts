@@ -1,11 +1,14 @@
-import { getAiMetrics, getAiReport } from "../ai/ai-analytics.service";
+import { getAiMetrics, getAiReport, getAiSalesSummary } from "../ai/ai-analytics.service";
+import { dashboardClock } from "../analytics/dashboard-revenue";
 import { getAiCustomerPage } from "../ai/ai-customers.service";
 import { getAiInventoryPage } from "../ai/ai-inventory.service";
 import { getAiOrderPage } from "../ai/ai-orders.service";
 import { getAiProductPage } from "../ai/ai-products.service";
+import { getStoreVariantOptions, getVariantInventory } from "../products/product-variants.service";
 import { getStoreIdentityById } from "../stores/store.repository";
 import {
-  storeCopilotToolArgSchemas,
+  readStoreCopilotToolArgs,
+  resolveSalesDays,
   type StoreCopilotTool,
   type StoreCopilotToolArgs
 } from "./store-copilot.schema";
@@ -56,28 +59,89 @@ export const storeCopilotToolRunners = {
       store?.currency ?? "BDT"
     );
   },
-  list_inventory: (storeId, args) =>
-    getAiInventoryPage(storeId, { filter: args.filter, limit: args.limit }),
+  list_inventory: async (storeId, args) => {
+    const [page, optionsByProduct, optionRows] = await Promise.all([
+      getAiInventoryPage(storeId, { filter: args.filter, limit: args.limit }),
+      getStoreVariantOptions(storeId),
+      getVariantInventory({ filter: args.filter, storeId, take: args.limit })
+    ]);
+
+    return {
+      ...page,
+      // A product sold by its options keeps its stock on them, and its own
+      // figure is whatever was typed before they existed.
+      data: page.data.filter((product) => !optionsByProduct.has(product.id)),
+      options: optionRows.map((option) => ({
+        option: option.title,
+        product: option.productTitle,
+        state:
+          option.stockQuantity <= 0
+            ? ("out_of_stock" as const)
+            : option.stockQuantity <= option.lowStockThreshold
+              ? ("low" as const)
+              : ("in_stock" as const),
+        stockQuantity: option.stockQuantity
+      }))
+    };
+  },
   list_orders: (storeId, args) =>
     getAiOrderPage(storeId, {
-      limit: args.limit,
-      ...(args.status ? { status: args.status } : {})
-    }),
-  list_products: (storeId, args) =>
-    getAiProductPage(storeId, {
       limit: args.limit,
       ...(args.search ? { search: args.search } : {}),
       ...(args.status ? { status: args.status } : {})
     }),
+  list_products: async (storeId, args) => {
+    const [page, optionsByProduct] = await Promise.all([
+      getAiProductPage(storeId, {
+        limit: args.limit,
+        ...(args.search ? { search: args.search } : {}),
+        ...(args.status ? { status: args.status } : {})
+      }),
+      getStoreVariantOptions(storeId)
+    ]);
+
+    return {
+      ...page,
+      data: page.data.map((product) => {
+        const options = optionsByProduct.get(product.id);
+
+        return options
+          ? {
+              ...product,
+              options: options.map(({ price, stockQuantity, title }) => ({
+                price,
+                stockQuantity,
+                title
+              })),
+              stockQuantity: options.reduce((total, option) => total + option.stockQuantity, 0)
+            }
+          : product;
+      })
+    };
+  },
   sales_report: (storeId, args) => getAiReport(storeId, args.key, args.range),
+  sales_summary: async (storeId, args) => {
+    const store = await getStoreIdentityById(storeId);
+    const { today } = dashboardClock(store?.timezone);
+
+    return {
+      ...(args.period ? { period: args.period } : {}),
+      ...(await getAiSalesSummary(storeId, resolveSalesDays(args, today)))
+    };
+  },
   store_overview: async (storeId) => {
     const [metrics, store] = await Promise.all([
       getAiMetrics(storeId),
       getStoreIdentityById(storeId)
     ]);
 
+    // The home page's low-stock figures leave out what has already sold out, and
+    // options altogether. Beside a question about stock they answered "nothing
+    // is low" in a shop with empty shelves, so stock is `list_inventory`'s alone.
     return {
       ...metrics,
+      lowStockProducts: undefined,
+      summary: { ...metrics.summary, lowStockProducts: undefined },
       store: store
         ? {
             businessType: store.businessType,
@@ -104,7 +168,7 @@ export type StoreCopilotObservation = {
  *
  * The arguments are parsed rather than trusted — a model that sends
  * `limit: "all"` or a status that does not exist gets the schema's default, not
- * a thrown request. A tool that throws is reported as an observation with an
+ * a thrown request (`readStoreCopilotToolArgs`). A tool that throws is reported as an observation with an
  * `error` rather than failing the turn: "I could not read your orders" is a
  * better answer than a red box, and the model is shown the failure so it does
  * not invent numbers to cover it.
@@ -114,8 +178,7 @@ export async function runStoreCopilotTool(
   tool: StoreCopilotTool,
   rawArgs: unknown
 ): Promise<StoreCopilotObservation> {
-  const parsed = storeCopilotToolArgSchemas[tool].safeParse(rawArgs ?? {});
-  const args = (parsed.success ? parsed.data : {}) as Record<string, unknown>;
+  const args = readStoreCopilotToolArgs(tool, rawArgs);
 
   try {
     const runner = storeCopilotToolRunners[tool] as (

@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Sparkles
 } from "lucide-react";
+import { unstable_rethrow } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import type {
   StoreCopilotActionResult,
@@ -64,6 +65,9 @@ type StoreCopilotChatProps = {
 /** How much of the conversation is posted back. Matches `storeCopilotAskSchema`. */
 const HISTORY_TURNS = 6;
 
+const CONNECTION_FAILED =
+  "I could not reach the server just then. Your question is back in the box: send it again, or refresh the page if this keeps happening.";
+
 /** Matches the `message` ceiling in `storeCopilotAskSchema`. */
 const MESSAGE_LIMIT = 1000;
 
@@ -80,6 +84,7 @@ const TOOL_LABELS: Record<string, string> = {
   list_orders: "orders",
   list_products: "products",
   sales_report: "reports",
+  sales_summary: "sales",
   store_overview: "store summary"
 };
 
@@ -119,9 +124,18 @@ export function StoreCopilotChat({
     setEntries((current) => [...current, { content: trimmed, role: "user" }]);
 
     startTransition(async () => {
-      const reply = await ask({ history: toHistory(entries), message: trimmed });
+      try {
+        const reply = await ask({ history: toHistory(entries), message: trimmed });
 
-      setEntries((current) => [...current, { content: reply.answer, reply, role: "assistant" }]);
+        setEntries((current) => [...current, { content: reply.answer, reply, role: "assistant" }]);
+      } catch (error) {
+        // A redirect to sign-in or billing is Next's to follow. Anything else is
+        // a dropped connection or a page older than the server, and either would
+        // otherwise replace the whole conversation with an error screen.
+        unstable_rethrow(error);
+        setEntries((current) => [...current, { content: CONNECTION_FAILED, role: "assistant" }]);
+        setInput(trimmed);
+      }
     });
   }
 
@@ -135,7 +149,18 @@ export function StoreCopilotChat({
     setRunningIndex(index);
 
     startTransition(async () => {
-      const result = await run(action);
+      let result: StoreCopilotActionResult;
+
+      try {
+        result = await run(action);
+      } catch (error) {
+        unstable_rethrow(error);
+        result = {
+          error:
+            "The connection dropped, so this may or may not have been applied. Check the page it belongs to before trying again.",
+          ok: false
+        };
+      }
 
       setEntries((current) =>
         current.map((item, itemIndex) =>
@@ -319,7 +344,7 @@ export function StoreCopilotChat({
               {followUps.length ? "Ask next" : "Try asking"}
             </span>
             <div className="copilot-suggestion-row">
-              {prompts.map((prompt) => (
+              {[...new Set(prompts)].map((prompt) => (
                 <button
                   className="copilot-chip"
                   disabled={isPending}
@@ -344,14 +369,14 @@ export function StoreCopilotChat({
           <textarea
             aria-label="Ask about your store"
             className="copilot-composer-input"
-            disabled={isPending}
             maxLength={MESSAGE_LIMIT}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {
               // Enter sends, Shift+Enter breaks the line. Someone typing a
               // one-line question should never reach for the mouse, and the hint
-              // under the box says which is which.
-              if (event.key === "Enter" && !event.shiftKey) {
+              // under the box says which is which. An Enter that only accepts a
+              // Bangla keyboard's suggestion is not one of them.
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 sendMessage(input);
               }
@@ -390,10 +415,36 @@ export function StoreCopilotChat({
  * The opening greeting is dropped: it is this component's own copy rather than
  * something the assistant said about the store, and carrying it would spend the
  * merchant's own tokens re-reading a sentence every turn.
+ *
+ * A proposal goes along as a bracketed note of what was on the card and what
+ * became of it. Without it "make it 15%" refers to nothing the model can see,
+ * and a change already applied is offered again.
  */
 function toHistory(entries: ChatEntry[]): StoreCopilotMessage[] {
   return entries
     .filter((entry) => entry.role === "user" || entry.reply)
     .slice(-HISTORY_TURNS)
-    .map((entry) => ({ content: entry.content.slice(0, 4000), role: entry.role }));
+    .map((entry) => ({
+      content: `${entry.content.slice(0, 3000)}${proposalNote(entry).slice(0, 1000)}`,
+      role: entry.role
+    }));
+}
+
+function proposalNote(entry: ChatEntry) {
+  const preview = entry.reply?.actionPreview;
+
+  if (!preview) {
+    return "";
+  }
+
+  const outcome = entry.actionOutcome
+    ? entry.actionOutcome.ok
+      ? "approved and applied"
+      : `approved but failed: ${entry.actionOutcome.text}`
+    : entry.actionDismissed
+      ? "turned down"
+      : "not approved yet";
+  const rows = preview.rows.map((row) => `${row.label}: ${row.value.slice(0, 120)}`).join("; ");
+
+  return `\n[Proposal ${outcome}. ${preview.label}. ${rows}]`;
 }

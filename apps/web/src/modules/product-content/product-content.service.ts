@@ -12,8 +12,10 @@ import {
   getProductTaxonomyIds,
   getProductTaxonomyItems
 } from "../products/product-taxonomy.service";
+import { getProductVariantConfiguration } from "../products/product-variants.service";
 import { updateProduct } from "../products/product.service";
 import { requestStoreOSProductContent } from "../storeos/storeos-product-content";
+import { contentPlainText } from "./product-content-text";
 import { composeProductContent, type ProductContentSubject } from "./product-content-composer";
 import {
   buildProductContentSystemPrompt,
@@ -30,11 +32,13 @@ import {
   applyProductContentSchema,
   generateProductContentSchema,
   isProductOwnedContentField,
+  PRODUCT_CONTENT_FIELD_META,
   PRODUCT_CONTENT_FIELDS,
   type ApplyProductContentInput,
   type GenerateProductContentInput,
   type ProductContentDraft,
   type ProductContentDraftContext,
+  type ProductContentEdits,
   type ProductContentField,
   type ProductContentLanguage,
   type ProductContentSource,
@@ -72,7 +76,7 @@ export class ProductContentNotFoundError extends Error {
 export class ProductContentAiLockedError extends Error {
   constructor() {
     super(
-      "Generating needs either your own Gemini or OpenAI key, added in StoreIM AI settings, or a plan that includes StoreIM AI."
+      "Generating product content is not included in your current plan. You can still write and save every field yourself."
     );
     this.name = "ProductContentAiLockedError";
   }
@@ -171,7 +175,7 @@ export async function generateProductContent(
   const language = data.language ?? defaults.language;
   const tone = data.tone ?? defaults.tone;
   const subject = data.productId
-    ? await buildProductContentSubject(storeId, data.productId)
+    ? withEdits(await buildProductContentSubject(storeId, data.productId), data.edits)
     : await buildDraftSubject(storeId, data.draft as ProductContentDraftContext);
   const composed = composeProductContent({ fields: data.fields, language, subject, tone });
   const warnings: string[] = [];
@@ -186,6 +190,7 @@ export async function generateProductContent(
     const user = buildProductContentUserPrompt({
       fields: data.fields,
       instructions: data.instructions,
+      language,
       subject
     });
     const call = provider.provider === "gemini" ? requestGeminiCompletion : requestOpenAiCompletion;
@@ -195,12 +200,17 @@ export async function generateProductContent(
         await call({ apiKey: provider.apiKey, model: provider.model, system, user })
       );
 
-      if (parsed) {
+      const values = parsed ? readProductContentJson(parsed, data.fields) : {};
+
+      // An answer with none of the fields in it is not an answer, and filling
+      // every one of them from the composer would put the model's name on text
+      // it never wrote.
+      if (Object.keys(values).length > 0) {
         return mergeDraft({
           composed,
           fields: data.fields,
           source: provider.provider,
-          values: readProductContentJson(parsed, data.fields),
+          values,
           warnings
         });
       }
@@ -233,22 +243,36 @@ export async function generateProductContent(
       })
     : null;
 
-  if (response) {
+  const platformValues = response ? readProductContentJson(response.content, data.fields) : {};
+
+  if (response && Object.keys(platformValues).length > 0) {
     return mergeDraft({
       composed,
       fields: data.fields,
       source: "storeos",
-      values: readStoreOSValues(response.content, data.fields),
+      values: platformValues,
       warnings: [...warnings, ...(response.warnings ?? [])]
     });
   }
 
+  const unwritten = data.fields.filter((field) => !composed[field]);
+
   return {
+    composedFields: [],
     source: "template",
     values: composed,
     warnings: [
       ...warnings,
-      "No AI provider answered, so this draft was composed from your own product details rather than written by AI. Add a Gemini or OpenAI key in StoreIM AI settings, or edit anything below that does not fit."
+      `No AI engine answered, so this draft only arranges your own product details. ${
+        provider
+          ? "Try again in a minute, or check the key in StoreIM AI settings."
+          : "Add a Gemini or OpenAI key in StoreIM AI settings for one written by AI."
+      }`,
+      ...(unwritten.length
+        ? [
+            `Nothing was suggested for the ${fieldNames(unwritten)}; what you have there is unchanged.`
+          ]
+        : [])
     ]
   };
 }
@@ -268,7 +292,8 @@ function mergeDraft(params: {
   warnings: string[];
 }): ProductContentDraft {
   const values: ProductContentValues = {};
-  const missing: ProductContentField[] = [];
+  const composedFields: ProductContentField[] = [];
+  const empty: ProductContentField[] = [];
 
   for (const field of params.fields) {
     const generated = params.values[field];
@@ -278,44 +303,59 @@ function mergeDraft(params: {
       continue;
     }
 
-    missing.push(field);
-
     const fallback = params.composed[field];
 
     if (fallback) {
       values[field] = fallback;
+      composedFields.push(field);
+    } else {
+      empty.push(field);
     }
   }
 
   return {
+    composedFields,
     source: params.source,
     values,
     warnings: [
       ...params.warnings,
-      ...(missing.length
+      ...(composedFields.length
         ? [
-            `${missing.length} of the requested fields came back empty, so those were filled in from your product details instead.`
+            `The AI skipped the ${fieldNames(composedFields)}, so that was filled in from your product details instead.`
           ]
+        : []),
+      ...(empty.length
+        ? [`Nothing came back for the ${fieldNames(empty)}. Try it on its own.`]
         : [])
     ]
   };
 }
 
-function readStoreOSValues(
-  content: Partial<Record<string, string>>,
-  fields: readonly ProductContentField[]
-): ProductContentValues {
-  const values: ProductContentValues = {};
+function fieldNames(fields: readonly ProductContentField[]) {
+  return fields.map((field) => PRODUCT_CONTENT_FIELD_META[field].label.toLowerCase()).join(", ");
+}
 
-  for (const field of fields) {
-    const value = content[field]?.trim();
-
-    if (value) {
-      values[field] = value;
-    }
-  }
-
-  return values;
+/**
+ * The saved product with the seller's unsaved typing on top. An absent field was
+ * not touched; a null one was cleared, except the title, which a product always
+ * has.
+ */
+function withEdits(
+  subject: ProductContentSubject,
+  edits: ProductContentEdits | undefined
+): ProductContentSubject {
+  return edits
+    ? {
+        ...subject,
+        ...(edits.description === undefined ? {} : { description: edits.description }),
+        ...(edits.features === undefined ? {} : { features: edits.features }),
+        ...(edits.keywords === undefined ? {} : { keywords: edits.keywords }),
+        ...(edits.shortDescription === undefined
+          ? {}
+          : { shortDescription: edits.shortDescription }),
+        ...(edits.title ? { title: edits.title } : {})
+      }
+    : subject;
 }
 
 /**
@@ -426,12 +466,20 @@ async function buildProductContentSubject(
     throw new ProductContentNotFoundError();
   }
 
-  const [record, tags, brands, store] = await Promise.all([
+  const [record, tags, brands, store, configuration] = await Promise.all([
     getProductContentRecord(storeId, productId),
     resolveTaxonomyNames(storeId, productId, "TAG"),
     resolveTaxonomyNames(storeId, productId, "BRAND"),
-    getStoreName(storeId)
+    getStoreName(storeId),
+    getProductVariantConfiguration(storeId, productId)
   ]);
+  // A product with options is sold at its options' prices, never at its own.
+  const optionPrices = configuration.variants
+    .filter((variant) => variant.status === "ACTIVE")
+    .map((variant) => Number(variant.price))
+    .filter((price) => price > 0);
+  const lowest = optionPrices.length ? Math.min(...optionPrices) : null;
+  const samePrice = optionPrices.every((price) => price === lowest);
 
   return {
     brand: brands[0] ?? null,
@@ -440,7 +488,16 @@ async function buildProductContentSubject(
     description: product.description,
     features: record?.features ?? null,
     keywords: record?.keywords ?? null,
-    price: product.price.toString(),
+    options:
+      configuration.attributes
+        .filter((attribute) => attribute.values.length > 0)
+        .map(
+          (attribute) =>
+            `${attribute.name}: ${attribute.values.map((value) => value.name).join(", ")}`
+        )
+        .join("; ") || null,
+    price: samePrice ? readPrice(lowest ?? product.price.toString()) : null,
+    priceFrom: samePrice ? null : readPrice(lowest),
     productId,
     shortDescription: product.shortDescription,
     sku: product.sku,
@@ -472,7 +529,9 @@ async function buildDraftSubject(
     description: draft.description,
     features: draft.features,
     keywords: draft.keywords,
-    price: draft.price ?? "0",
+    options: null,
+    price: readPrice(draft.price),
+    priceFrom: null,
     productId: null,
     shortDescription: draft.shortDescription,
     sku: draft.sku,
@@ -482,19 +541,32 @@ async function buildDraftSubject(
   };
 }
 
+/**
+ * A price worth quoting, or null. A new product's price box is often still
+ * empty, and "BDT 0" in a caption is a promise nobody meant to make.
+ */
+function readPrice(value: number | string | null) {
+  const amount = Number(value);
+
+  return Number.isFinite(amount) && amount > 0 ? String(amount) : null;
+}
+
 function toStoreOSProduct(subject: ProductContentSubject) {
+  const description = contentPlainText(subject.description);
+  const shortDescription = contentPlainText(subject.shortDescription);
+
   return {
     ...(subject.brand ? { brand: subject.brand } : {}),
     ...(subject.categoryName ? { categoryName: subject.categoryName } : {}),
     currency: subject.currency,
-    ...(subject.description ? { description: subject.description } : {}),
+    ...(description ? { description } : {}),
     ...(subject.features ? { features: subject.features } : {}),
     // An unsaved product has no id yet, and StoreOS is told so rather than being
     // handed an invented one.
     id: subject.productId ?? "draft",
     ...(subject.keywords ? { keywords: subject.keywords } : {}),
-    price: subject.price,
-    ...(subject.shortDescription ? { shortDescription: subject.shortDescription } : {}),
+    price: subject.price ?? subject.priceFrom ?? "0",
+    ...(shortDescription ? { shortDescription } : {}),
     ...(subject.sku ? { sku: subject.sku } : {}),
     ...(subject.tags.length ? { tags: subject.tags } : {}),
     title: subject.title

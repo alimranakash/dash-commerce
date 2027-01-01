@@ -20,10 +20,15 @@ import {
   getStorefrontBySlug,
   getRelatedStorefrontProducts,
   getStorefrontProductBySlug,
+  getStorefrontProductContent,
   getStorefrontProducts,
   getTrendingStorefrontProducts,
   requireStorefrontBySlug
 } from "../../../../../modules/storefront/resolver";
+import {
+  splitFeatureLines,
+  splitKeywords
+} from "../../../../../modules/product-content/product-content-text";
 import { getStorefrontTemplateForStore } from "../../../../../modules/storefront/templates/registry";
 import { getStorefrontThemeSettings } from "../../../../../modules/storefront/themes/theme.service";
 
@@ -43,6 +48,9 @@ type StorefrontProductPageProps = {
  * Without this the page inherits the layout's metadata, so every product on
  * the store canonicalises to the homepage — and a sitemap listing those
  * products would be submitting URLs that each disclaim themselves.
+ *
+ * The SEO title and meta description written on the product win when there are
+ * any; otherwise both are made from its name and description.
  */
 export async function generateMetadata({ params }: StorefrontProductPageProps): Promise<Metadata> {
   const { productSlug, slug } = await params;
@@ -67,15 +75,17 @@ export async function generateMetadata({ params }: StorefrontProductPageProps): 
     };
   }
 
+  const content = await getStorefrontProductContent(store.id, product.id);
   const canonical = storefrontCanonicalUrl(
     store,
     `/products/${encodeUrlPathSegment(product.slug)}`
   );
   const description = toMetaDescription(
-    product.description,
+    content?.metaDescription || product.description || product.shortDescription,
     `${product.title} from ${store.name}.`
   );
-  const title = `${product.title} | ${store.name}`;
+  const title = content?.seoTitle?.trim() || `${product.title} | ${store.name}`;
+  const keywords = splitKeywords(content?.keywords);
   const leadImage = product.images[0]?.url;
   const imageUrl = leadImage ? toAbsoluteUrl(storefrontCanonicalOrigin(store), leadImage) : null;
 
@@ -84,6 +94,7 @@ export async function generateMetadata({ params }: StorefrontProductPageProps): 
       canonical
     },
     description,
+    ...(keywords.length ? { keywords } : {}),
     openGraph: {
       description,
       ...(imageUrl ? { images: [imageUrl] } : {}),
@@ -132,12 +143,15 @@ export default async function StorefrontProductPage({
     DEFAULT_STOREFRONT_ADVANCED_SETTINGS.productSections;
   const relatedSection = productSections.related;
   const recentlyViewedSection = productSections.recentlyViewed;
-  const relatedProducts = await getProductSectionProducts({
-    categoryId: product.categoryId,
-    productId: product.id,
-    section: relatedSection,
-    storeId: store.id
-  });
+  const [relatedProducts, content] = await Promise.all([
+    getProductSectionProducts({
+      categoryId: product.categoryId,
+      productId: product.id,
+      section: relatedSection,
+      storeId: store.id
+    }),
+    getStorefrontProductContent(store.id, product.id)
+  ]);
 
   return (
     <main className="sf-page" data-storefront-template={template.id}>
@@ -149,6 +163,7 @@ export default async function StorefrontProductPage({
       <GeneralProductPage
         cardVariant={template.productCardVariant}
         cartError={cartError}
+        highlights={splitFeatureLines(content?.features)}
         product={product}
         ProductDetailExtras={ProductDetailExtras}
         productPage={

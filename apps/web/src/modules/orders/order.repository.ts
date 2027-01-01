@@ -28,6 +28,8 @@ export async function getOrdersForStore(storeId: string) {
 export type OrderPageQuery = {
   /** The id of the last order on the previous page. */
   cursor?: string | undefined;
+  /** Part of an order number, or of the customer's name or phone number. */
+  search?: string | undefined;
   status?: OrderStatus | undefined;
   storeId: string;
   take: number;
@@ -49,10 +51,22 @@ export type OrderPageQuery = {
  * can safely show.
  */
 export async function getOrderPageForStore(query: OrderPageQuery) {
+  // A seller says "#1042"; the number is stored without the hash.
+  const search = query.search?.trim().replace(/^#/, "");
+
   return prisma.order.findMany({
     where: {
       storeId: query.storeId,
-      ...(query.status ? { status: query.status } : {})
+      ...(query.status ? { status: query.status } : {}),
+      ...(search
+        ? {
+            OR: [
+              { orderNumber: { contains: search, mode: "insensitive" as const } },
+              { customerName: { contains: search, mode: "insensitive" as const } },
+              { customerPhone: { contains: search } }
+            ]
+          }
+        : {})
     },
     include: {
       items: {

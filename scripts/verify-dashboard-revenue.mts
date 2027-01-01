@@ -342,13 +342,16 @@ check(
 );
 check(
   "every sale read goes through the shared filters",
-  (repository.match(/prisma\.sale\.(aggregate|groupBy)\(/g) ?? []).length === 3 &&
-    (repository.match(/where: counterRevenueWhere\(scope, /g) ?? []).length === 3 &&
+  // The cards share one read (`getTakingsRecord`); the chart has its own.
+  (repository.match(/prisma\.sale\.(aggregate|groupBy)\(/g) ?? []).length === 2 &&
+    (repository.match(/where: counterRevenueWhere\(scope, /g) ?? []).length === 2 &&
     repository.includes("sale: counterSoldWhere(scope)")
 );
 check(
   "every revenue order read goes through the shared filter",
-  (repository.match(/where: onlineRevenueWhere\(/g) ?? []).length === 3
+  (repository.match(/prisma\.order\.(aggregate|findMany)\(/g) ?? []).length === 3 &&
+    (repository.match(/where: onlineRevenueWhere\(/g) ?? []).length === 2 &&
+    /getRecentOrdersRecord[\s\S]*?prisma\.order\.findMany/.test(repository)
 );
 check(
   "the clock comes from the store's own timezone",

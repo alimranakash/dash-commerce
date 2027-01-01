@@ -1,6 +1,18 @@
 import type { DashboardTrendDay, RevenueSplit } from "./dashboard-revenue";
 
+/** How many orders (any but cancelled) and completed sales a period's revenue came from. */
+export type TakingsCount = { orders: number; sales: number };
+
+/** One span of business days, orders and completed sales together. */
+export type SalesSummary = {
+  counts: TakingsCount;
+  from: string;
+  revenue: RevenueSplit;
+  to: string;
+};
+
 export type DashboardMetrics = {
+  counts: { thisMonth: TakingsCount; today: TakingsCount };
   lowStockProducts: number;
   pendingOrders: number;
   /** Orders and completed sales together — what `thisMonthRevenue` and `todayRevenue` add up. */

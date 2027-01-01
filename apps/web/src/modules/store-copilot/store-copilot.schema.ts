@@ -1,5 +1,12 @@
 import { z } from "zod";
 import {
+  customReportRange,
+  parseReportDay,
+  reportRangeFor,
+  shiftReportDay,
+  shiftReportRange
+} from "../sales/sale-daily-report";
+import {
   aiCouponCreateBodySchema,
   aiInventoryFilterSchema,
   aiOrderStatusSchema,
@@ -36,6 +43,7 @@ export const STORE_COPILOT_TOOLS = [
   "list_orders",
   "list_products",
   "sales_report",
+  "sales_summary",
   "store_overview"
 ] as const;
 
@@ -63,6 +71,60 @@ const rowLimitSchema = z.coerce
 
 const searchSchema = z.string().trim().min(1).max(120).optional();
 
+/** A real calendar day: `2026-02-30` is a day the model made up. */
+const daySchema = z
+  .string()
+  .refine((value) => parseReportDay(value) !== null)
+  .optional();
+
+/**
+ * The spans a merchant names in words. The server turns each into days, because
+ * a small model cannot: asked in Bangla for last month it once sent seven years.
+ */
+export const SALES_PERIODS = [
+  "today",
+  "yesterday",
+  "this_week",
+  "last_week",
+  "this_month",
+  "last_month",
+  "this_year",
+  "last_year",
+  "last_7_days",
+  "last_30_days"
+] as const;
+
+export type SalesPeriod = (typeof SALES_PERIODS)[number];
+
+/** The days to read: the named period, else the days given, else today. */
+export function resolveSalesDays(
+  args: { from?: string | undefined; period?: SalesPeriod | undefined; to?: string | undefined },
+  today: string
+): { from: string; to: string } {
+  if (!args.period) {
+    const first = args.from ?? args.to ?? today;
+
+    return dayRange(customReportRange(first, args.to ?? (first > today ? first : today)));
+  }
+
+  if (args.period === "last_7_days" || args.period === "last_30_days") {
+    return { from: shiftReportDay(today, args.period === "last_7_days" ? -6 : -29), to: today };
+  }
+
+  const previous = args.period === "yesterday" || args.period.startsWith("last_");
+  const unit =
+    args.period === "today" || args.period === "yesterday"
+      ? "day"
+      : (args.period.split("_")[1] as "month" | "week" | "year");
+  const current = reportRangeFor(unit, today);
+
+  return dayRange(previous ? shiftReportRange(current, -1) : current);
+}
+
+function dayRange({ from, to }: { from: string; to: string }) {
+  return { from, to };
+}
+
 /**
  * One args schema per tool, and every field optional or defaulted.
  *
@@ -82,6 +144,7 @@ export const storeCopilotToolArgSchemas = {
   }),
   list_orders: z.object({
     limit: rowLimitSchema,
+    search: searchSchema,
     status: aiOrderStatusSchema.optional()
   }),
   list_products: z.object({
@@ -93,6 +156,11 @@ export const storeCopilotToolArgSchemas = {
     key: aiReportKeySchema.default("overview"),
     range: aiReportRangeSchema.default("30d")
   }),
+  sales_summary: z.object({
+    from: daySchema,
+    period: z.enum(SALES_PERIODS).optional(),
+    to: daySchema
+  }),
   store_overview: z.object({})
 } as const;
 
@@ -100,57 +168,56 @@ export type StoreCopilotToolArgs = {
   [Tool in StoreCopilotTool]: z.infer<(typeof storeCopilotToolArgSchemas)[Tool]>;
 };
 
+/**
+ * A tool's arguments with whatever was wrong left out.
+ *
+ * A field that does not parse is dropped and the schema's default takes its
+ * place, so "orders, limit 50" is still orders. A limit is brought into range
+ * instead, since the model asked for more rows rather than for the default.
+ */
+export function readStoreCopilotToolArgs(
+  tool: StoreCopilotTool,
+  raw: unknown
+): Record<string, unknown> {
+  const schema = storeCopilotToolArgSchemas[tool];
+  const args: Record<string, unknown> =
+    raw && typeof raw === "object" && !Array.isArray(raw) ? { ...raw } : {};
+  const limit = Number(args.limit);
+
+  if (Number.isFinite(limit) && limit >= 1) {
+    args.limit = Math.min(STORE_COPILOT_ROW_LIMIT, Math.floor(limit));
+  }
+
+  const parsed = schema.safeParse(args);
+
+  if (parsed.success) {
+    return parsed.data;
+  }
+
+  for (const issue of parsed.error.issues) {
+    delete args[String(issue.path[0])];
+  }
+
+  return schema.parse(args);
+}
+
 /** What the model is told each tool answers. Rendered into the system prompt. */
 export const STORE_COPILOT_TOOL_DESCRIPTIONS: Record<StoreCopilotTool, string> = {
   list_customers:
-    "Customers with their storefront order count, counter sale count and lifetime spend across both, newest first. Contact details are masked. Args: limit (1-20), search.",
+    "Customers with their storefront order count, counter sale count and lifetime spend across both, newest customer first. For the best customers use sales_report with key customers, which is ranked by spend. Contact details are masked. Args: limit (1-20), search (name, phone or email).",
   list_inventory:
-    'Stock levels with a computed state, lowest stock first. Args: filter ("all" | "low" | "out"), limit (1-20).',
+    'Stock levels with a computed state, lowest stock first. A product sold by size, colour or another option is listed under "options", one row per option. Args: filter ("all" | "low" | "out"), limit (1-20).',
   list_orders:
-    "Recent orders with totals, status, items and city, newest first. Args: limit (1-20), status.",
+    'Online orders with totals, status, items and city, newest first. Counter sales are not in this list. Args: limit (1-20), status ("PENDING" | "CONFIRMED" | "PROCESSING" | "COMPLETED" | "CANCELLED"), search (order number, customer name or phone).',
   list_products:
-    "Catalogue entries with price, stock and status. Args: limit (1-20), search, status.",
+    'Catalogue entries with price, stock and status, newest first. Args: limit (1-20), search (part of the title or SKU; use one or two words), status ("ACTIVE" | "DRAFT" | "ARCHIVED").',
   sales_report:
-    'One of the dashboard reports. Args: key ("overview" | "revenues" | "orders" | "products" | "customers" | "merchandising" | "abandoned-carts" | "incomplete-orders"), range ("30d" | "90d" | "12m").',
+    'One of the dashboard reports. Every report except "customers" counts online orders only, so for how much was sold use sales_summary. "customers" ranks by lifetime spend, whatever the range. Args: key ("overview" | "revenues" | "orders" | "products" | "customers" | "merchandising" | "abandoned-carts" | "incomplete-orders"), range ("30d" | "90d" | "12m").',
+  sales_summary:
+    'How much was sold over a period: online orders and counter sales, counted and totalled, separately and together. Call it twice to compare two periods. Args: period ("today" | "yesterday" | "this_week" | "last_week" | "this_month" | "last_month" | "this_year" | "last_year" | "last_7_days" | "last_30_days"). Only for dates no period covers, such as a named month, leave period out and send from and to (YYYY-MM-DD, both included).',
   store_overview:
-    "Today's and this month's revenue, order and product counts, pending orders, recent orders, best sellers and low-stock products. Start here for most questions. No args."
+    "Today's and this month's revenue, online order count and counter sale count, all-time order and product counts, pending orders, recent online orders, and all-time best sellers. Start here for general questions. It says nothing about stock: use list_inventory for that. No args."
 };
-
-/* -------------------------------------------------------------------------- */
-/*                            What the model answers                           */
-/* -------------------------------------------------------------------------- */
-
-/**
- * The planning turn: which data to fetch, or which change to propose.
- *
- * `tools` and `action` are both optional because the three useful outcomes are
- * "read these first", "propose this change", and "I can answer this without
- * looking anything up". The model is told to pick one; a reply carrying both is
- * read as the tools it asked for, and the action is re-proposed on the next turn
- * once it has the data — which is the safer of the two orderings.
- */
-export const storeCopilotPlanSchema = z.object({
-  action: z.unknown().optional(),
-  reply: z.string().trim().max(4000).optional(),
-  tools: z
-    .array(
-      z.object({
-        args: z.record(z.string(), z.unknown()).default({}),
-        tool: storeCopilotToolSchema
-      })
-    )
-    .max(4)
-    .default([])
-});
-
-export type StoreCopilotPlan = z.infer<typeof storeCopilotPlanSchema>;
-
-/** The answering turn, once the tool results are in front of the model. */
-export const storeCopilotAnswerSchema = z.object({
-  action: z.unknown().optional(),
-  answer: z.string().trim().min(1).max(4000),
-  followUps: z.array(z.string().trim().min(1).max(120)).max(4).default([])
-});
 
 /* -------------------------------------------------------------------------- */
 /*                                   Actions                                   */

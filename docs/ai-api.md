@@ -538,7 +538,11 @@ Requires `read:analytics`. No parameters.
     "totalProducts": 34,
     "pendingOrders": 6,
     "lowStockProducts": 3,
+    "todayOrders": 3,
+    "todaySales": 2,
     "todayRevenue": "4820.00",
+    "thisMonthOrders": 71,
+    "thisMonthSales": 38,
     "thisMonthRevenue": "184300.50"
   },
   "recentOrders": [
@@ -575,7 +579,8 @@ lying.
 `todayRevenue` and `thisMonthRevenue` are storefront orders (any status but
 cancelled) plus completed sales from the Sales page, on the store's business day
 in its own timezone, and `topProducts` merges units sold both ways — the same
-figures the home page's cards show. `recentOrders` is storefront orders only.
+figures the home page's cards show. The `…Orders` and `…Sales` counts beside them
+are the orders and sales that revenue was summed from. `recentOrders` is storefront orders only.
 
 No date range, because the underlying service takes none. The place to ask for a
 windowed figure is a report, which already has one.

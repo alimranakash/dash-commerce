@@ -12,7 +12,7 @@
 
 /* ---- Tailwind utilities ----------------------------------------------
    494 overrides derived from 509 colour utilities
-   found across 1161 source files. */
+   found across 1162 source files. */
 
 [data-theme="dark"] .divide-\[\#ececf5\] > :where(:not(:last-child)),
 [data-theme="dark"] .border-\[\#e6e6ee\],
@@ -1472,7 +1472,7 @@
 }
 
 /* ---- globals.css ------------------------------------------------------
-   1551 declarations across 1042 rules. These come
+   1553 declarations across 1044 rules. These come
    last so that, exactly as in light mode, a component stylesheet beats a
    utility class at the same specificity. */
 
@@ -4025,6 +4025,14 @@
 }
 
 [data-theme="dark"] .general-product-tagline {
+  color: #ebecef;
+}
+
+[data-theme="dark"] .general-product-highlights h2 {
+  color: #ebecef;
+}
+
+[data-theme="dark"] .general-product-highlights ul {
   color: #ebecef;
 }
 

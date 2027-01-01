@@ -10543,6 +10543,28 @@ textarea {
   margin: clamp(16px, 2vw, 30px) 0 0;
 }
 
+.general-product-highlights {
+  margin-top: clamp(16px, 2vw, 30px);
+}
+
+.general-product-highlights h2 {
+  color: #111111;
+  font-size: 0.86rem;
+  font-weight: 760;
+  margin: 0 0 8px;
+}
+
+.general-product-highlights ul {
+  color: #303030;
+  display: grid;
+  font-size: 0.86rem;
+  gap: 6px;
+  line-height: 1.5;
+  list-style: disc;
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
 .general-product-accordion {
   border-top: 1px solid #dcdcdc;
   display: grid;
@@ -19636,7 +19658,9 @@ textarea {
   position: fixed;
   right: 0;
   top: 0;
-  z-index: 75;
+  /* Over the sticky store header (81), which otherwise covers this panel's own
+     header on a phone and on a short laptop screen, close button and all. */
+  z-index: 85;
 }
 
 @media (min-width: 560px) {

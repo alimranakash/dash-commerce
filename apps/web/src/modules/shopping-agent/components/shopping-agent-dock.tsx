@@ -54,14 +54,15 @@ export async function ShoppingAgentDock({
  * The opening chips.
  *
  * One of each kind of question the agent is actually good at — an open browse, a
- * budget, a comparison and the basket — because a shopper who does not know what
- * a chat box can do will type "hi" and leave. Bangla is not mixed in here the
+ * budget, delivery and the basket — because a shopper who does not know what a
+ * chat box can do will type "hi" and leave. A comparison is not among them: with
+ * nothing on screen yet there are no "these two" to compare. Bangla is not mixed in here the
  * way it is on the merchant-facing copilot: the shopper's own language is
  * unknown until they write, and the agent answers in whichever one they use.
  */
 const SUGGESTED_PROMPTS = [
   "What do you sell?",
   "Show me something under 2000",
-  "Help me compare two of these",
+  "What is the delivery charge?",
   "What is in my cart?"
 ];

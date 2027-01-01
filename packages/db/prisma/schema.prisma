@@ -1130,10 +1130,10 @@ model StoreAiSetting {
   geminiApiKeyCipher String?
   /// Last four characters, so settings can prove which key is stored.
   geminiApiKeyHint   String?
-  geminiModel        String   @default("gemini-2.5-flash")
+  geminiModel        String   @default("gemini-3.5-flash-lite")
   openaiApiKeyCipher String?
   openaiApiKeyHint   String?
-  openaiModel        String   @default("gpt-4o-mini")
+  openaiModel        String   @default("gpt-6-luna")
   /// Defaults the Product Content Studio and the inline buttons start from, so
   /// a seller sets their register once instead of on every product.
   contentTone        String   @default("friendly")

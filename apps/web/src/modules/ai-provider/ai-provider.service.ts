@@ -20,6 +20,9 @@ import {
   aiContentDefaultsSchema,
   aiProviderSchema,
   aiProviderSettingsSchema,
+  currentModelId,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_OPENAI_MODEL,
   type AiContentDefaultsInput,
   type AiProvider,
   type AiProviderSettingsInput,
@@ -44,10 +47,10 @@ const DEFAULTS: StoreAiSettingRecord = {
   defaultProvider: "storeos",
   geminiApiKeyCipher: null,
   geminiApiKeyHint: null,
-  geminiModel: "gemini-2.5-flash",
+  geminiModel: DEFAULT_GEMINI_MODEL,
   openaiApiKeyCipher: null,
   openaiApiKeyHint: null,
-  openaiModel: "gpt-4o-mini",
+  openaiModel: DEFAULT_OPENAI_MODEL,
   shoppingAgentEnabled: false
 };
 
@@ -71,10 +74,10 @@ export async function getAiSettingsView(storeId: string): Promise<AiSettingsView
     encryptionConfigured: isSecretEncryptionConfigured(),
     geminiConfigured: Boolean(record.geminiApiKeyCipher),
     geminiHint: record.geminiApiKeyHint,
-    geminiModel: record.geminiModel,
+    geminiModel: currentModelId(record.geminiModel),
     openaiConfigured: Boolean(record.openaiApiKeyCipher),
     openaiHint: record.openaiApiKeyHint,
-    openaiModel: record.openaiModel,
+    openaiModel: currentModelId(record.openaiModel),
     shoppingAgentEnabled: record.shoppingAgentEnabled
   };
 }
@@ -328,7 +331,7 @@ export async function resolveAiProvider(storeId: string): Promise<ResolvedAiProv
 
   return {
     apiKey,
-    model: provider === "gemini" ? record.geminiModel : record.openaiModel,
+    model: currentModelId(provider === "gemini" ? record.geminiModel : record.openaiModel),
     provider
   };
 }

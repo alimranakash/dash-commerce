@@ -30,12 +30,14 @@ import {
  */
 export async function getAiOrderPage(
   storeId: string,
-  query: AiOrderQuery
+  /** `search` is the Store Copilot's; the external API has no such parameter. */
+  query: AiOrderQuery & { search?: string | undefined }
 ): Promise<AiOrderListResponse> {
   const rows = await getOrderPageForStore({
     storeId,
     take: query.limit + 1,
     ...(query.cursor ? { cursor: query.cursor } : {}),
+    ...(query.search ? { search: query.search } : {}),
     ...(query.status ? { status: query.status } : {})
   });
   const hasMore = rows.length > query.limit;

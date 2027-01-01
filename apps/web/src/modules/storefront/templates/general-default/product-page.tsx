@@ -33,6 +33,8 @@ type GeneralProductPageProps = {
   // card as the rest of the active template.
   cardVariant?: string | undefined;
   cartError?: string | undefined;
+  /** The seller's feature lines. None means no list, not an empty heading. */
+  highlights: string[];
   product: StorefrontProductDetails;
   ProductDetailExtras?: ComponentType<StorefrontTemplateProductDetailExtrasProps> | undefined;
   productPage: StorefrontProductPageSettings;
@@ -45,6 +47,7 @@ type GeneralProductPageProps = {
 export async function GeneralProductPage({
   cardVariant,
   cartError,
+  highlights,
   product,
   ProductDetailExtras,
   productPage,
@@ -178,6 +181,17 @@ export async function GeneralProductPage({
               "Carefully selected for daily use, simple routines, and dependable shopping."
             }
           />
+
+          {highlights.length > 0 ? (
+            <div className="general-product-highlights">
+              <h2>Highlights</h2>
+              <ul>
+                {highlights.map((highlight, index) => (
+                  <li key={index}>{highlight}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
 
           {productPage.accordionEnabled ? (
             <GeneralProductAccordion items={accordionItems(product, store.name)} />

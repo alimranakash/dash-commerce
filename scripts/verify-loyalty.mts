@@ -30,6 +30,7 @@
 import { createHmac } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { shoppingAgentOrderBodySchema } from "../apps/web/src/modules/shopping-agent/shopping-agent.schema";
 import {
   isPaidFeature,
   minPlanForFeature,
@@ -2032,7 +2033,18 @@ check(
     source.checkoutForm.includes("{loyaltyOffer ? <CheckoutLoyaltyOptIn") &&
     source.checkoutPage.includes("getCheckoutLoyaltyOffer(store.id)")
 );
-check("the AI Shopping Agent never opts anyone in", !source.shoppingAgent.includes("loyaltyOptIn"));
+// The agent's order schema names these fields once, to drop them from checkout's.
+// Everything else it says about them has to be a comment.
+const agentOrderFields = Object.keys(shoppingAgentOrderBodySchema.shape);
+const agentCode = source.shoppingAgent
+  .replace(/\/\*[\s\S]*?\*\//g, "")
+  .replace(/^\s*loyalty(?:OptIn|Points|Token): true,\r?$/gm, "");
+check(
+  "the AI Shopping Agent never opts anyone in",
+  agentOrderFields.includes("phone") &&
+    !agentOrderFields.includes("loyaltyOptIn") &&
+    !agentCode.includes("loyaltyOptIn")
+);
 
 console.log("\n=== Phase 3: adjustment, paging and access rules ===");
 
@@ -3011,7 +3023,8 @@ check(
 );
 check(
   "the AI Shopping Agent never posts points",
-  !/loyaltyPoints|loyaltyToken/.test(source.shoppingAgent)
+  !agentOrderFields.some((field) => /^loyalty/.test(field)) &&
+    !/loyaltyPoints|loyaltyToken/.test(agentCode)
 );
 check(
   "the code request opens the same challenge for every number, and sends only a member's",

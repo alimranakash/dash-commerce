@@ -409,8 +409,14 @@ export const aiMetricsResponseSchema = z.strictObject({
   summary: z.strictObject({
     lowStockProducts: z.number().int(),
     pendingOrders: z.number().int(),
+    // Orders are every storefront order but a cancelled one, sales are completed
+    // counter sales: the rows the revenue beside them was summed from.
+    thisMonthOrders: z.number().int(),
     thisMonthRevenue: z.string(),
+    thisMonthSales: z.number().int(),
+    todayOrders: z.number().int(),
     todayRevenue: z.string(),
+    todaySales: z.number().int(),
     totalOrders: z.number().int(),
     totalProducts: z.number().int()
   }),

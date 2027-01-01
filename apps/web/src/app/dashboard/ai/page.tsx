@@ -23,12 +23,10 @@ import { requireStore } from "../../../modules/stores/queries";
  * answers, assembled from the same figures without a model, and every reply says
  * which of the two it was.
  *
- * StoreIM AI is a paid entitlement, and a store qualifies either through its
- * plan or through its own provider key — the same rule the Product Content
- * Studio applies, because a merchant paying their own model bill is not
- * something a plan should stand in the way of. What renders here follows from
- * that: an upgrade panel when neither holds, the key prompt when the plan does
- * the work, and the chat itself otherwise.
+ * StoreIM AI is a paid entitlement and only the plan grants it; a provider key
+ * of the store's own decides who writes the answers. So this renders an upgrade
+ * panel without the plan, the key prompt above the chat with the plan and no
+ * key, and the chat alone with both.
  *
  * None of it is the enforcement. `askStoreCopilot` and
  * `runStoreCopilotActionAction` re-resolve both the credential and the

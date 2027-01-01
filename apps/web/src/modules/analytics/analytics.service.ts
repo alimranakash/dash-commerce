@@ -5,7 +5,8 @@ import {
   getProductSalesRecords,
   getProductTitlesRecord,
   getRecentOrdersRecord,
-  getRevenueTrendRecords
+  getRevenueTrendRecords,
+  getTakingsRecord
 } from "./analytics.repository";
 import type {
   DashboardLowStockProduct,
@@ -13,7 +14,8 @@ import type {
   DashboardRecentOrder,
   DashboardRevenueTrend,
   DashboardTopProduct,
-  ProductSalesTotal
+  ProductSalesTotal,
+  SalesSummary
 } from "./analytics.types";
 import {
   buildRevenueTrend,
@@ -21,6 +23,7 @@ import {
   dashboardClock,
   mergeTopProducts,
   revenueSplit,
+  type DashboardDayRange,
   type DashboardScope
 } from "./dashboard-revenue";
 
@@ -58,6 +61,13 @@ export async function getDashboardMetrics(
   const thisMonth = revenueSplit(record.revenue.thisMonth.online, record.revenue.thisMonth.sales);
 
   return {
+    counts: {
+      thisMonth: {
+        orders: record.revenue.thisMonth.orderCount,
+        sales: record.revenue.thisMonth.saleCount
+      },
+      today: { orders: record.revenue.today.orderCount, sales: record.revenue.today.saleCount }
+    },
     lowStockProducts: record.lowStockProducts,
     pendingOrders: record.pendingOrders,
     revenue: { thisMonth, today },
@@ -65,6 +75,35 @@ export async function getDashboardMetrics(
     todayRevenue: centsToAmount(today.totalCents),
     totalOrders: record.totalOrders,
     totalProducts: record.totalProducts
+  };
+}
+
+/**
+ * The home page's revenue for any span of business days, so "yesterday" or
+ * "last month" is counted exactly as its Today and This month cards are. With
+ * no range it is today. Days named the wrong way round are swapped.
+ */
+export async function getSalesSummary(
+  storeId: string,
+  range: Partial<DashboardDayRange> = {},
+  now: Date = new Date()
+): Promise<SalesSummary> {
+  const store = await resolveDashboardStore(storeId, now);
+  const { today } = store?.clock ?? dashboardClock(null, now);
+  const start = range.from ?? range.to ?? today;
+  const end = range.to ?? (range.from && range.from > today ? range.from : today);
+  const days = start <= end ? { from: start, to: end } : { from: end, to: start };
+
+  if (!store) {
+    return { counts: { orders: 0, sales: 0 }, ...days, revenue: revenueSplit(null, null) };
+  }
+
+  const record = await getTakingsRecord(store.scope, days, store.clock.timeZone);
+
+  return {
+    counts: { orders: record.orderCount, sales: record.saleCount },
+    ...days,
+    revenue: revenueSplit(record.online, record.sales)
   };
 }
 
@@ -142,6 +181,7 @@ function emptyMetrics(): DashboardMetrics {
   const none = revenueSplit(null, null);
 
   return {
+    counts: { thisMonth: { orders: 0, sales: 0 }, today: { orders: 0, sales: 0 } },
     lowStockProducts: 0,
     pendingOrders: 0,
     revenue: { thisMonth: none, today: none },

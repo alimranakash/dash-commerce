@@ -3,7 +3,9 @@
 import { Button } from "@dash/ui";
 import { Check, Crown, Sparkles, X } from "lucide-react";
 import Link from "next/link";
+import { unstable_rethrow } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
+import { ProductDescriptionEditor } from "../../products/components/product-description-editor";
 import {
   applyProductContentAction,
   generateProductContentAction
@@ -14,6 +16,9 @@ import {
   PRODUCT_CONTENT_LANGUAGES,
   PRODUCT_CONTENT_LIMITS,
   PRODUCT_CONTENT_TONES,
+  productContentLength,
+  type ProductContentDraft,
+  type ProductContentEdits,
   type ProductContentField,
   type ProductContentLanguage,
   type ProductContentSource,
@@ -22,13 +27,29 @@ import {
 } from "../product-content.schema";
 
 type FieldText = Record<ProductContentField, string>;
-type FieldDraft = Partial<Record<ProductContentField, string>>;
+type Suggestion = { source: ProductContentSource; text: string };
+type Suggestions = Partial<Record<ProductContentField, Suggestion>>;
+type FieldSources = Partial<Record<ProductContentField, ProductContentSource>>;
+
+/** The fields a draft is written from, and so the ones whose unsaved edits it must see. */
+const CONTEXT_FIELDS = [
+  "title",
+  "shortDescription",
+  "description",
+  "features",
+  "keywords"
+] as const satisfies readonly (keyof ProductContentEdits)[];
+
+const CONNECTION_FAILED = "The connection dropped before an answer came back. Try again.";
 
 type ProductContentStudioProps = {
   /** False when the store's plan does not include StoreIM AI. Editing stays open. */
   aiEnabled: boolean;
   /** Where an unentitled seller goes to turn StoreIM AI on. */
   billingHref: string;
+  /** The store's own choices from StoreIM AI > AI Product Content. */
+  defaultLanguage: ProductContentLanguage;
+  defaultTone: ProductContentTone;
   lastGeneratedAt: string | null;
   productId: string;
   productTitle: string;
@@ -78,6 +99,8 @@ function sourceTone(source: ProductContentSource) {
 export function ProductContentStudio({
   aiEnabled,
   billingHref,
+  defaultLanguage,
+  defaultTone,
   lastGeneratedAt,
   productId,
   productTitle,
@@ -86,7 +109,11 @@ export function ProductContentStudio({
   const initial = useMemo(() => toFieldText(values), [values]);
   const [saved, setSaved] = useState<FieldText>(initial);
   const [working, setWorking] = useState<FieldText>(initial);
-  const [suggestions, setSuggestions] = useState<FieldDraft>({});
+  const [suggestions, setSuggestions] = useState<Suggestions>({});
+  // Which engine wrote the suggestion a field was last filled from, so saving
+  // copy the seller typed themselves is never recorded as generated.
+  const [accepted, setAccepted] = useState<FieldSources>({});
+  const [generatedLabel, setGeneratedLabel] = useState(lastGeneratedAt);
   const [source, setSource] = useState<ProductContentSource | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -94,51 +121,74 @@ export function ProductContentStudio({
   const [status, setStatus] = useState<string | null>(null);
   const [generating, setGenerating] = useState<"all" | ProductContentField | null>(null);
   const [instructions, setInstructions] = useState("");
-  const [language, setLanguage] = useState<ProductContentLanguage>("en");
-  const [tone, setTone] = useState<ProductContentTone>("friendly");
+  const [language, setLanguage] = useState<ProductContentLanguage>(defaultLanguage);
+  const [tone, setTone] = useState<ProductContentTone>(defaultTone);
   const [isSaving, startSaving] = useTransition();
 
   const changedFields = PRODUCT_CONTENT_FIELDS.filter(
     (field) => working[field] !== (saved[field] ?? "")
   );
 
-  function generate(fields: readonly ProductContentField[], scope: "all" | ProductContentField) {
+  async function generate(
+    fields: readonly ProductContentField[],
+    scope: "all" | ProductContentField
+  ) {
     if (generating) {
       return;
     }
 
     setError(null);
+    setLocked(false);
     setStatus(null);
+    setWarnings([]);
     setGenerating(scope);
 
-    void generateProductContentAction({
-      fields: [...fields],
-      instructions,
-      language,
-      productId,
-      tone
-    })
-      .then((result) => {
-        if (!result.ok) {
-          setError(result.error);
-          setLocked(result.locked);
-          return;
-        }
+    try {
+      const edits: ProductContentEdits = {};
 
-        setLocked(false);
-        setSource(result.draft.source);
-        setWarnings(result.draft.warnings);
-        setSuggestions((current) => ({
-          ...current,
-          ...toFieldDraft(result.draft.values)
-        }));
+      for (const field of CONTEXT_FIELDS) {
+        if (changedFields.includes(field)) {
+          edits[field] = working[field];
+        }
+      }
+
+      const result = await generateProductContentAction({
+        edits,
+        fields: [...fields],
+        instructions,
+        language,
+        productId,
+        tone
+      });
+
+      if (!result.ok) {
+        setError(result.error);
+        setLocked(result.locked);
+        return;
+      }
+
+      const next = toSuggestions(result.draft);
+      const count = Object.keys(next).length;
+
+      setSource(result.draft.source);
+      setWarnings(result.draft.warnings);
+      setSuggestions((current) => ({ ...current, ...next }));
+
+      if (count > 0) {
         setStatus(
           scope === "all"
-            ? `${Object.keys(result.draft.values).length} suggestions ready. Review each one before saving.`
+            ? `${count} suggestion${count === 1 ? "" : "s"} ready. Review each one before saving.`
             : `Suggestion ready for ${PRODUCT_CONTENT_FIELD_META[scope].label.toLowerCase()}.`
         );
-      })
-      .finally(() => setGenerating(null));
+      }
+    } catch (failure) {
+      // A redirect to sign-in or billing is Next's to follow. Anything else is a
+      // dropped connection, and the page is still here to try again from.
+      unstable_rethrow(failure);
+      setError(CONNECTION_FAILED);
+    } finally {
+      setGenerating(null);
+    }
   }
 
   function acceptSuggestion(field: ProductContentField) {
@@ -148,7 +198,8 @@ export function ProductContentStudio({
       return;
     }
 
-    setWorking((current) => ({ ...current, [field]: suggestion }));
+    setWorking((current) => ({ ...current, [field]: suggestion.text }));
+    setAccepted((current) => ({ ...current, [field]: suggestion.source }));
     dismissSuggestion(field);
   }
 
@@ -168,7 +219,20 @@ export function ProductContentStudio({
         const suggestion = suggestions[field];
 
         if (suggestion !== undefined) {
-          next[field] = suggestion;
+          next[field] = suggestion.text;
+        }
+      }
+
+      return next;
+    });
+    setAccepted((current) => {
+      const next = { ...current };
+
+      for (const field of PRODUCT_CONTENT_FIELDS) {
+        const suggestion = suggestions[field];
+
+        if (suggestion !== undefined) {
+          next[field] = suggestion.source;
         }
       }
 
@@ -183,7 +247,24 @@ export function ProductContentStudio({
     }
 
     setError(null);
+    setLocked(false);
     setStatus(null);
+
+    if (working.title.trim().length < 2) {
+      setError("A product needs a title of at least two characters.");
+      return;
+    }
+
+    const tooLong = changedFields.find(
+      (field) => productContentLength(field, working[field].trim()) > PRODUCT_CONTENT_LIMITS[field]
+    );
+
+    if (tooLong) {
+      setError(
+        `Keep the ${PRODUCT_CONTENT_FIELD_META[tooLong].label.toLowerCase()} under ${PRODUCT_CONTENT_LIMITS[tooLong]} characters.`
+      );
+      return;
+    }
 
     // Only what changed goes to the server: an untouched field is left absent so
     // the apply path leaves it exactly as it is.
@@ -193,23 +274,47 @@ export function ProductContentStudio({
       payload[field] = working[field] ? working[field] : null;
     }
 
+    const submitted = working;
+    const submittedSource = changedFields.map((field) => accepted[field]).find(Boolean);
+
     startSaving(async () => {
-      const result = await applyProductContentAction({
-        productId,
-        ...(source ? { source } : {}),
-        values: payload
-      });
+      try {
+        const result = await applyProductContentAction({
+          productId,
+          ...(submittedSource ? { source: submittedSource } : {}),
+          values: payload
+        });
 
-      if (!result.ok) {
-        setError(result.error);
-        return;
+        if (!result.ok) {
+          setError(result.error);
+          return;
+        }
+
+        const next = toFieldText(result.content.values);
+
+        setSaved(next);
+        // A field typed into while the save was running keeps what was typed.
+        setWorking(
+          (current) =>
+            Object.fromEntries(
+              PRODUCT_CONTENT_FIELDS.map((field) => [
+                field,
+                current[field] === submitted[field] ? next[field] : current[field]
+              ])
+            ) as FieldText
+        );
+        setAccepted({});
+        setStatus(`Saved ${changedFields.length} field${changedFields.length === 1 ? "" : "s"}.`);
+
+        if (submittedSource) {
+          setGeneratedLabel("just now");
+        }
+      } catch (failure) {
+        unstable_rethrow(failure);
+        setError(
+          "The connection dropped, so this may or may not have been saved. Reload the page to check before saving again."
+        );
       }
-
-      const next = toFieldText(result.content.values);
-
-      setSaved(next);
-      setWorking(next);
-      setStatus(`Saved ${changedFields.length} field${changedFields.length === 1 ? "" : "s"}.`);
     });
   }
 
@@ -257,7 +362,7 @@ export function ProductContentStudio({
             <textarea
               maxLength={500}
               onChange={(event) => setInstructions(event.target.value)}
-              placeholder="Mention the free delivery offer, and keep it under three sentences."
+              placeholder="Mention that it makes a good Eid gift, and keep it under three sentences."
               rows={2}
               value={instructions}
             />
@@ -293,8 +398,8 @@ export function ProductContentStudio({
                 Use every suggestion
               </button>
             ) : null}
-            {lastGeneratedAt ? (
-              <span className="ai-studio-meta">Last generated {lastGeneratedAt}</span>
+            {generatedLabel ? (
+              <span className="ai-studio-meta">Last generated {generatedLabel}</span>
             ) : null}
           </div>
 
@@ -328,6 +433,10 @@ export function ProductContentStudio({
         const suggestion = suggestions[field];
         const value = working[field];
         const limit = PRODUCT_CONTENT_LIMITS[field];
+        const length = productContentLength(field, value);
+        const change = (next: string) => {
+          setWorking((current) => ({ ...current, [field]: next }));
+        };
 
         return (
           <section className="product-editor-card ai-studio-field" key={field}>
@@ -351,8 +460,10 @@ export function ProductContentStudio({
             <div className="product-editor-card-body">
               {suggestion === undefined ? null : (
                 <div className="ai-studio-suggestion">
-                  <p className="ai-studio-suggestion-label">Suggested</p>
-                  <p className="ai-studio-suggestion-text">{suggestion}</p>
+                  <p className="ai-studio-suggestion-label">
+                    Suggested · {SOURCE_LABELS[suggestion.source]}
+                  </p>
+                  <p className="ai-studio-suggestion-text">{suggestion.text}</p>
                   <div className="ai-studio-suggestion-actions">
                     <button
                       className="ai-studio-accept-button"
@@ -373,20 +484,29 @@ export function ProductContentStudio({
                   </div>
                 </div>
               )}
-              <label>
-                <span className="sr-only">{meta.label}</span>
-                <textarea
-                  onChange={(event) =>
-                    setWorking((current) => ({ ...current, [field]: event.target.value }))
-                  }
-                  rows={meta.rows}
+              {field === "description" || field === "shortDescription" ? (
+                // The editor the product form uses, because these two are saved
+                // as its HTML: a textarea showed the seller raw tags.
+                <ProductDescriptionEditor
+                  label={meta.label}
+                  name={field}
+                  onChange={change}
+                  placeholder={meta.description}
+                  toolbar={field === "description" ? "full" : "minimal"}
                   value={value}
                 />
-              </label>
-              <p
-                className={`ai-studio-count${value.length > limit ? " ai-studio-count-over" : ""}`}
-              >
-                {value.length} / {limit}
+              ) : (
+                <label>
+                  <span className="sr-only">{meta.label}</span>
+                  <textarea
+                    onChange={(event) => change(event.target.value)}
+                    rows={meta.rows}
+                    value={value}
+                  />
+                </label>
+              )}
+              <p className={`ai-studio-count${length > limit ? " ai-studio-count-over" : ""}`}>
+                {length} / {limit}
                 {working[field] === (saved[field] ?? "") ? null : <span> · unsaved</span>}
               </p>
             </div>
@@ -422,20 +542,23 @@ function toFieldText(values: ProductContentValues): FieldText {
   ) as FieldText;
 }
 
-function toFieldDraft(values: ProductContentValues): FieldDraft {
-  const draft: FieldDraft = {};
+function toSuggestions(draft: ProductContentDraft): Suggestions {
+  const suggestions: Suggestions = {};
 
   for (const field of PRODUCT_CONTENT_FIELDS) {
-    const value = values[field];
+    const text = draft.values[field];
 
-    if (value) {
-      draft[field] = value;
+    if (text) {
+      suggestions[field] = {
+        source: draft.composedFields.includes(field) ? "template" : draft.source,
+        text
+      };
     }
   }
 
-  return draft;
+  return suggestions;
 }
 
-function hasSuggestions(suggestions: FieldDraft) {
+function hasSuggestions(suggestions: Suggestions) {
   return PRODUCT_CONTENT_FIELDS.some((field) => suggestions[field] !== undefined);
 }

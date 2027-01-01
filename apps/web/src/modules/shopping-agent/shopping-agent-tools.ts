@@ -55,10 +55,9 @@ export const shoppingAgentToolRunners = {
   compare_products: (context, args) =>
     compareProducts(context.store.id, args.productIds, context.basePath),
   list_categories: (context) => listCatalogueCategories(context.store.id),
-  product_details: (context, args) =>
-    readProductDetails(context.store.id, args.productId, context.basePath),
-  search_products: (context, args) => searchCatalogue(context.store.id, args, context.basePath),
-  store_info: (context) => readStoreInfo(context.store, context.basePath),
+  product_details: (context, args) => readProductDetails(context.store.id, args.productId),
+  search_products: (context, args) => searchCatalogue(context.store.id, args),
+  store_info: (context) => readStoreInfo(context.store),
   view_cart: (context) => readCartView(context.store.id, context.basePath)
 } satisfies ToolRunner;
 
@@ -73,8 +72,9 @@ export type ShoppingAgentObservation = {
 /**
  * Run one tool the model named.
  *
- * Arguments are parsed rather than trusted — a model that sends `limit: "lots"`
- * or a sort that does not exist gets the schema's default, not a thrown request.
+ * Arguments are parsed rather than trusted — a model that sends `limit: "lots"`,
+ * `maxPrice: null` or a sort that does not exist gets the schema's default for
+ * that one argument, not a refused search.
  * A tool that throws becomes an observation carrying an `error` rather than
  * failing the turn: "I could not read the catalogue just then" is a better
  * answer to a shopper than a red box, and the model is shown the failure so it
@@ -93,7 +93,10 @@ export async function runShoppingAgentTool(
   if (!parsed.success) {
     return {
       args: {},
-      error: `${tool} needs a product id from a search result.`,
+      error:
+        tool === "compare_products"
+          ? "compare_products needs two product ids from search results."
+          : `${tool} needs a product id from a search result.`,
       tool
     };
   }

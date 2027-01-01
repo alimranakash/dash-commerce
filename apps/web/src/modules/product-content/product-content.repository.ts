@@ -158,7 +158,12 @@ export function ensureProductContentSchema(db: ProductContentClient = prisma) {
     return createProductContentSchema(db);
   }
 
-  ensurePromise ??= createProductContentSchema(db);
+  // A failure is not remembered: the storefront's product page reads through
+  // here too, and one dropped connection must not fail it until a restart.
+  ensurePromise ??= createProductContentSchema(db).catch((error: unknown) => {
+    ensurePromise = null;
+    throw error;
+  });
 
   return ensurePromise;
 }

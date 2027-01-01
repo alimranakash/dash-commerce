@@ -1,7 +1,8 @@
 "use client";
 
-import { Sparkles } from "lucide-react";
+import { Sparkles, Undo2 } from "lucide-react";
 import { useState } from "react";
+import { useUpgradePrompt } from "../../billing/components/plan-upgrade-provider";
 import { generateProductContentAction } from "../product-content.actions";
 import {
   PRODUCT_CONTENT_FIELD_META,
@@ -22,9 +23,10 @@ const SOURCE_LABELS: Record<ProductContentSource, string> = {
  *
  * It writes **into the field**, which is the whole difference between this and
  * the studio: there is no suggestion panel to accept, because the field is
- * right there and the seller can read, edit, or undo what appears in it. The
- * studio's review step exists because it fills eight fields at once; filling
- * one in front of someone does not need it.
+ * right there and the seller can read or edit what appears in it. Undo puts back
+ * what was there before, since a click is a cheap thing to lose an afternoon's
+ * description to. The offline composer never replaces text at all: it only fills
+ * a field that is empty.
  *
  * `getContext` is a callback rather than a prop because the form is being typed
  * into: the title, price, and category the AI should write from are whatever
@@ -34,24 +36,34 @@ const SOURCE_LABELS: Record<ProductContentSource, string> = {
  * own submit, so a generated description the seller then abandons is abandoned.
  */
 export function GenerateWithAiButton({
-  disabled,
+  currentValue,
   field,
   getContext,
+  locked,
   onGenerated
 }: {
-  /** True when the plan has no StoreIM AI, or the form is mid-submit. */
-  disabled?: boolean | undefined;
+  /** What the field holds now, so a draft can be undone. */
+  currentValue: string;
   field: ProductContentField;
   getContext: () => ProductContentDraftContext | null;
+  /** True when the plan does not include it: the button then offers the upgrade. */
+  locked: boolean;
   onGenerated: (value: string) => void;
 }) {
   const [isPending, setIsPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [source, setSource] = useState<ProductContentSource | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [undo, setUndo] = useState<{ after: string; before: string } | null>(null);
+  const { openUpgrade } = useUpgradePrompt();
   const label = PRODUCT_CONTENT_FIELD_META[field].label.toLowerCase();
 
   async function generate() {
-    if (isPending || disabled) {
+    if (isPending) {
+      return;
+    }
+
+    if (locked) {
+      openUpgrade("ai_product_content");
       return;
     }
 
@@ -63,28 +75,44 @@ export function GenerateWithAiButton({
     }
 
     setError(null);
-    setSource(null);
+    setNote(null);
+    setUndo(null);
     setIsPending(true);
 
     try {
       const result = await generateProductContentAction({ draft, fields: [field] });
 
       if (!result.ok) {
-        setError(result.error);
+        if (result.locked) {
+          openUpgrade("ai_product_content");
+        } else {
+          setError(result.error);
+        }
+
         return;
       }
 
-      const value = result.draft.values[field];
+      const { composedFields, source, values, warnings } = result.draft;
+      const writtenBy = composedFields.includes(field) ? "template" : source;
+      const value = values[field];
+      // The first warning is the reason the engine gave, when it gave one.
+      const reason = warnings[0] ? ` ${warnings[0]}` : "";
+
+      if (writtenBy === "template" && currentValue.trim()) {
+        setError(`Your own text was kept.${reason}`);
+        return;
+      }
 
       if (!value) {
-        setError("Nothing came back for this field. Try again, or add more product details.");
+        setError(`Nothing came back for this field.${reason}`);
         return;
       }
 
-      setSource(result.draft.source);
+      setNote(`${SOURCE_LABELS[writtenBy]}.${writtenBy === "template" ? reason : ""}`);
+      setUndo({ after: value, before: currentValue });
       onGenerated(value);
     } catch {
-      setError("The request failed. Try again.");
+      setError("The connection dropped before an answer came back. Try again.");
     } finally {
       setIsPending(false);
     }
@@ -95,7 +123,7 @@ export function GenerateWithAiButton({
       <button
         aria-label={`Generate the ${label} with AI`}
         className="generate-with-ai-button"
-        disabled={disabled || isPending}
+        disabled={isPending}
         onClick={generate}
         type="button"
       >
@@ -106,10 +134,26 @@ export function GenerateWithAiButton({
         <span className="generate-with-ai-error" role="status">
           {error}
         </span>
-      ) : source ? (
+      ) : note ? (
         <span className="generate-with-ai-source" role="status">
-          {SOURCE_LABELS[source]}
+          {note}
         </span>
+      ) : null}
+      {/* Gone once the seller edits the draft, so it can never undo their typing. */}
+      {undo?.before.trim() && undo.after === currentValue ? (
+        <button
+          aria-label={`Undo the generated ${label}`}
+          className="generate-with-ai-button"
+          onClick={() => {
+            onGenerated(undo.before);
+            setUndo(null);
+            setNote(null);
+          }}
+          type="button"
+        >
+          <Undo2 aria-hidden="true" className="h-3.5 w-3.5" />
+          Undo
+        </button>
       ) : null}
     </span>
   );

@@ -2,12 +2,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DashboardShell } from "../../../../../components/dashboard/dashboard-shell";
 import { BILLING_UPGRADE_PATH } from "../../../../../modules/billing/components/paid-badge";
+import { getAiContentDefaults } from "../../../../../modules/ai-provider/ai-provider.service";
 import { ProductContentStudio } from "../../../../../modules/product-content/components/product-content-studio";
 import {
   canGenerateProductContent,
   getProductContentForStore,
   ProductContentNotFoundError
 } from "../../../../../modules/product-content/product-content.service";
+import { receiptTimeZone } from "../../../../../modules/sales/sale-receipt";
 import { requireStore } from "../../../../../modules/stores/queries";
 
 type ProductContentPageProps = {
@@ -26,15 +28,15 @@ type ProductContentPageProps = {
  *
  * `requireStore()` matches the product editor: writing product copy is ordinary
  * catalogue work. Whether *generating* is available is a separate and narrower
- * question — `canGenerateProductContent` answers it, and it is true for a store
- * with its own provider key whatever the plan says. Editing and saving are never
- * gated, and the actions re-check for themselves.
+ * question — `canGenerateProductContent` answers it from the plan alone, and a
+ * provider key of the store's own only chooses the engine. Editing and saving are
+ * never gated, and the actions re-check for themselves.
  */
 export default async function ProductContentPage({ params }: ProductContentPageProps) {
   const store = await requireStore();
   const { productId } = await params;
 
-  const [content, aiEnabled] = await Promise.all([
+  const [content, aiEnabled, defaults] = await Promise.all([
     getProductContentForStore(store.id, productId).catch((error: unknown) => {
       if (error instanceof ProductContentNotFoundError) {
         return null;
@@ -42,7 +44,8 @@ export default async function ProductContentPage({ params }: ProductContentPageP
 
       throw error;
     }),
-    canGenerateProductContent(store.id)
+    canGenerateProductContent(store.id),
+    getAiContentDefaults(store.id)
   ]);
 
   if (!content) {
@@ -68,11 +71,14 @@ export default async function ProductContentPage({ params }: ProductContentPageP
         <ProductContentStudio
           aiEnabled={aiEnabled}
           billingHref={BILLING_UPGRADE_PATH}
+          defaultLanguage={defaults.language}
+          defaultTone={defaults.tone}
           lastGeneratedAt={
             content.lastGeneratedAt
               ? content.lastGeneratedAt.toLocaleDateString("en-GB", {
                   day: "numeric",
                   month: "short",
+                  timeZone: receiptTimeZone(store.timezone),
                   year: "numeric"
                 })
               : null

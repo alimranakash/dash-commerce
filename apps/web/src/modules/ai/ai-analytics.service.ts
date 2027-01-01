@@ -2,6 +2,7 @@ import {
   getDashboardMetrics,
   getLowStockProducts,
   getRecentOrders,
+  getSalesSummary,
   getTopProducts
 } from "../analytics/analytics.service";
 import {
@@ -14,6 +15,7 @@ import {
   getReportOverview,
   getRevenuesReport
 } from "../reports/report.service";
+import { centsToAmount } from "../analytics/dashboard-revenue";
 import type { ReportRangeKey } from "../reports/report.types";
 import { getStoreIdentityById } from "../stores/store.repository";
 import { toIsoString } from "./ai-redact";
@@ -70,8 +72,12 @@ export async function getAiMetrics(storeId: string): Promise<AiMetricsResponse> 
     summary: {
       lowStockProducts: summary.lowStockProducts,
       pendingOrders: summary.pendingOrders,
+      thisMonthOrders: summary.counts.thisMonth.orders,
       thisMonthRevenue: summary.thisMonthRevenue,
+      thisMonthSales: summary.counts.thisMonth.sales,
+      todayOrders: summary.counts.today.orders,
       todayRevenue: summary.todayRevenue,
+      todaySales: summary.counts.today.sales,
       totalOrders: summary.totalOrders,
       totalProducts: summary.totalProducts
     },
@@ -82,6 +88,35 @@ export async function getAiMetrics(storeId: string): Promise<AiMetricsResponse> 
       title: product.title
     }))
   });
+}
+
+/**
+ * What a span of days brought in, for the questions the fixed report windows
+ * cannot answer: yesterday, last week, last month. The dashboard's own revenue
+ * rule, so it includes counter sales, which the revenue report does not.
+ */
+export async function getAiSalesSummary(
+  storeId: string,
+  range: { from?: string | undefined; to?: string | undefined }
+) {
+  const [store, summary] = await Promise.all([
+    getStoreIdentityById(storeId),
+    getSalesSummary(storeId, {
+      ...(range.from ? { from: range.from } : {}),
+      ...(range.to ? { to: range.to } : {})
+    })
+  ]);
+
+  return {
+    counterSales: summary.counts.sales,
+    counterSalesRevenue: centsToAmount(summary.revenue.salesCents),
+    currency: store?.currency ?? "BDT",
+    from: summary.from,
+    onlineOrders: summary.counts.orders,
+    onlineRevenue: centsToAmount(summary.revenue.onlineCents),
+    to: summary.to,
+    totalRevenue: centsToAmount(summary.revenue.totalCents)
+  };
 }
 
 /**

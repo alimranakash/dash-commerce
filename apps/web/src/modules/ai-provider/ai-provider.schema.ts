@@ -22,6 +22,26 @@ export type ByoKeyProvider = (typeof BYO_KEY_PROVIDERS)[number];
 
 export const aiProviderSchema = z.enum(AI_PROVIDERS);
 
+/** What a store that has named no model of its own runs on. */
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_OPENAI_MODEL = "gpt-6-luna";
+
+/**
+ * The defaults this app used to write, and what their provider replaced each
+ * with. Google retired the first on 1 December 2026, and OpenAI switches the
+ * second off on 14 January 2027. Nobody typed them, so a stored one is read as
+ * its replacement rather than left to start failing on a date the seller was
+ * never told. Any other id is the seller's own choice and is never changed.
+ */
+const RETIRED_MODELS: Record<string, string> = {
+  "gemini-2.5-flash": DEFAULT_GEMINI_MODEL,
+  "gpt-4o-mini": DEFAULT_OPENAI_MODEL
+};
+
+export function currentModelId(model: string) {
+  return RETIRED_MODELS[model] ?? model;
+}
+
 export type AiProviderMeta = {
   description: string;
   /**
@@ -42,14 +62,14 @@ export const AI_PROVIDER_META: Record<AiProvider, AiProviderMeta> = {
     keyCta: "Get a Gemini key",
     keyUrl: "https://aistudio.google.com/apikey",
     label: "Gemini",
-    modelPlaceholder: "gemini-2.5-flash"
+    modelPlaceholder: DEFAULT_GEMINI_MODEL
   },
   openai: {
     description: "OpenAI's models, billed to your own OpenAI key.",
     keyCta: "Get an OpenAI key",
     keyUrl: "https://platform.openai.com/api-keys",
     label: "OpenAI",
-    modelPlaceholder: "gpt-4o-mini"
+    modelPlaceholder: DEFAULT_OPENAI_MODEL
   },
   storeos: {
     description: "The platform's built-in engine. No key of your own, nothing to bill.",
@@ -71,7 +91,7 @@ const modelSchema = z
   .trim()
   .min(1, "Enter a model name.")
   .max(80, "That model name is too long.")
-  .regex(/^[A-Za-z0-9._:-]+$/, "Use a model id such as gemini-2.5-flash or gpt-4o-mini");
+  .regex(/^[A-Za-z0-9._:-]+$/, `Use a model id such as ${DEFAULT_GEMINI_MODEL} or ${DEFAULT_OPENAI_MODEL}`);
 
 /**
  * A submitted key. Blank means "leave whatever is stored alone" — the field
@@ -95,10 +115,10 @@ export const aiProviderSettingsSchema = z.object({
   geminiApiKey: apiKeySchema,
   /** Ticked to remove a stored key, which submitting an empty field cannot mean. */
   geminiApiKeyCleared: z.coerce.boolean().default(false),
-  geminiModel: modelSchema.default("gemini-2.5-flash"),
+  geminiModel: modelSchema.default(DEFAULT_GEMINI_MODEL),
   openaiApiKey: apiKeySchema,
   openaiApiKeyCleared: z.coerce.boolean().default(false),
-  openaiModel: modelSchema.default("gpt-4o-mini")
+  openaiModel: modelSchema.default(DEFAULT_OPENAI_MODEL)
 });
 
 export const aiContentDefaultsSchema = z.object({

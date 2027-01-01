@@ -4,6 +4,7 @@ import {
   counterSoldWhere,
   onlineRevenueWhere,
   type DashboardClock,
+  type DashboardDayRange,
   type DashboardScope
 } from "./dashboard-revenue";
 
@@ -21,45 +22,60 @@ export async function getDashboardStoreRecord(storeId: string) {
   });
 }
 
+/**
+ * What came in over these business days: revenue orders and completed sales,
+ * each summed and counted by the same `where`, so a count can never disagree
+ * with the amount beside it.
+ */
+export async function getTakingsRecord(
+  scope: DashboardScope,
+  range: DashboardDayRange,
+  timeZone: string
+) {
+  const [orders, sales] = await Promise.all([
+    prisma.order.aggregate({
+      _count: {
+        _all: true
+      },
+      _sum: {
+        totalAmount: true
+      },
+      where: onlineRevenueWhere(scope.storeId, range, timeZone)
+    }),
+    prisma.sale.aggregate({
+      _count: {
+        _all: true
+      },
+      _sum: {
+        total: true
+      },
+      where: counterRevenueWhere(scope, range)
+    })
+  ]);
+
+  return {
+    online: orders._sum.totalAmount,
+    orderCount: orders._count._all,
+    saleCount: sales._count._all,
+    sales: sales._sum.total
+  };
+}
+
 export async function getDashboardMetricsRecord(scope: DashboardScope, clock: DashboardClock) {
   const { storeId } = scope;
   const today = { from: clock.today, to: clock.today };
   const thisMonth = { from: clock.monthStart, to: clock.today };
 
   const [
-    todayOnline,
-    todaySales,
-    thisMonthOnline,
-    thisMonthSales,
+    todayTakings,
+    thisMonthTakings,
     totalOrders,
     pendingOrders,
     totalProducts,
     lowStockProducts
   ] = await Promise.all([
-    prisma.order.aggregate({
-      _sum: {
-        totalAmount: true
-      },
-      where: onlineRevenueWhere(storeId, today, clock.timeZone)
-    }),
-    prisma.sale.aggregate({
-      _sum: {
-        total: true
-      },
-      where: counterRevenueWhere(scope, today)
-    }),
-    prisma.order.aggregate({
-      _sum: {
-        totalAmount: true
-      },
-      where: onlineRevenueWhere(storeId, thisMonth, clock.timeZone)
-    }),
-    prisma.sale.aggregate({
-      _sum: {
-        total: true
-      },
-      where: counterRevenueWhere(scope, thisMonth)
-    }),
+    getTakingsRecord(scope, today, clock.timeZone),
+    getTakingsRecord(scope, thisMonth, clock.timeZone),
     prisma.order.count({
       where: {
         storeId
@@ -96,8 +112,8 @@ export async function getDashboardMetricsRecord(scope: DashboardScope, clock: Da
     lowStockProducts,
     pendingOrders,
     revenue: {
-      thisMonth: { online: thisMonthOnline._sum.totalAmount, sales: thisMonthSales._sum.total },
-      today: { online: todayOnline._sum.totalAmount, sales: todaySales._sum.total }
+      thisMonth: thisMonthTakings,
+      today: todayTakings
     },
     totalOrders,
     totalProducts

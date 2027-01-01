@@ -40,8 +40,6 @@ export const SHOPPING_AGENT_TOOLS = [
 
 export type ShoppingAgentTool = (typeof SHOPPING_AGENT_TOOLS)[number];
 
-export const shoppingAgentToolSchema = z.enum(SHOPPING_AGENT_TOOLS);
-
 /**
  * How many products one tool may put in front of the model.
  *
@@ -55,16 +53,36 @@ export const SHOPPING_AGENT_ROW_DEFAULT = 4;
 /** Four is already a table nobody can read on a phone. */
 export const SHOPPING_AGENT_COMPARE_LIMIT = 4;
 
-const rowLimitSchema = z.coerce
-  .number()
-  .int()
-  .min(1)
-  .max(SHOPPING_AGENT_ROW_LIMIT)
-  .default(SHOPPING_AGENT_ROW_DEFAULT);
+/**
+ * A model writes "not applicable" as `null`, `""` or `0` as often as it leaves
+ * the key out, and each of those coerced to a real filter: `"maxPrice": null`
+ * became "at most 0 taka", and the shopper was told the shop sells nothing. So
+ * every argument below is read on its own and one that makes no sense is read as
+ * one that was not given, never as a reason to refuse the search.
+ */
+const rowLimitSchema = z.preprocess((value) => {
+  const rows = Math.round(Number(value));
+
+  return rows >= 1 ? Math.min(rows, SHOPPING_AGENT_ROW_LIMIT) : SHOPPING_AGENT_ROW_DEFAULT;
+}, z.number());
 
 const productIdSchema = z.string().trim().min(1).max(60);
 
-const moneySchema = z.coerce.number().min(0).max(99999999);
+const moneySchema = z.preprocess((value) => {
+  const amount = typeof value === "string" ? Number(value.replace(/[^\d.]/g, "")) : value;
+
+  return typeof amount === "number" && amount > 0 && amount <= 99999999 ? amount : undefined;
+}, z.number().optional());
+
+const productIdListSchema = z
+  .preprocess(
+    (value) =>
+      Array.isArray(value)
+        ? [...new Set(value.filter((id): id is string => typeof id === "string" && id !== ""))]
+        : [],
+    z.array(z.string())
+  )
+  .transform((ids) => ids.map((id) => id.trim()).slice(0, SHOPPING_AGENT_COMPARE_LIMIT));
 
 export const shoppingAgentSortSchema = z.enum([
   "best-selling",
@@ -79,24 +97,25 @@ export const shoppingAgentSortSchema = z.enum([
  *
  * A model that garbles its arguments should still get the obvious answer — a
  * search with no sort is a relevance search — so the defaults below are the
- * reading a shopper would expect rather than the widest one.
+ * reading a shopper would expect rather than the widest one. Only the product
+ * ids have no default: there is no sensible "some product".
  */
 export const shoppingAgentToolArgSchemas = {
   compare_products: z.object({
-    productIds: z.array(productIdSchema).min(2).max(SHOPPING_AGENT_COMPARE_LIMIT).default([])
+    productIds: productIdListSchema.refine((ids) => ids.length >= 2)
   }),
   list_categories: z.object({}),
   product_details: z.object({
     productId: productIdSchema
   }),
   search_products: z.object({
-    availability: z.enum(["in-stock", "out-of-stock"]).optional(),
-    categorySlug: z.string().trim().min(1).max(140).optional(),
+    availability: z.enum(["in-stock", "out-of-stock"]).optional().catch(undefined),
+    categorySlug: z.string().trim().min(1).max(140).optional().catch(undefined),
     limit: rowLimitSchema,
-    maxPrice: moneySchema.optional(),
-    minPrice: moneySchema.optional(),
-    query: z.string().trim().min(1).max(160).optional(),
-    sort: shoppingAgentSortSchema.default("relevance")
+    maxPrice: moneySchema,
+    minPrice: moneySchema,
+    query: z.string().trim().min(1).max(160).optional().catch(undefined),
+    sort: shoppingAgentSortSchema.default("relevance").catch("relevance")
   }),
   store_info: z.object({}),
   view_cart: z.object({})
@@ -110,67 +129,35 @@ export type ShoppingAgentToolArgs = {
 export const SHOPPING_AGENT_TOOL_DESCRIPTIONS: Record<ShoppingAgentTool, string> = {
   compare_products:
     "Two to four products side by side: price, saving, availability, category and options. Args: productIds (2-4 ids from a search).",
-  list_categories: "Every category this shop sells, with how many products are in each. No args.",
+  list_categories: "Every category this shop sells. No args.",
   product_details:
-    "One product in full: description, features, every image, stock, and each variant with its own price and stock. Args: productId.",
+    "One product in full: description, stock, and every option it comes in. Args: productId (an id from a search or from this conversation).",
   search_products:
-    'The shop catalogue. Args: query (free text - describe what the shopper wants), categorySlug, minPrice, maxPrice, availability ("in-stock" | "out-of-stock"), sort ("relevance" | "price-asc" | "price-desc" | "newest" | "best-selling"), limit (1-8).',
+    'The shop catalogue: price, stock, options and option ids of each match. Args: query (one to three words naming the product), categorySlug, minPrice, maxPrice, availability ("in-stock" | "out-of-stock"), sort ("relevance" | "price-asc" | "price-desc" | "newest" | "best-selling"), limit (1-8). Every argument is optional. Call it once per product when the customer names several.',
   store_info:
-    "Shipping methods with their ids and prices, payment methods, the currency, and whether this shop verifies phone numbers at checkout. Read this before proposing an order. No args.",
+    "Delivery areas with their ids and charges, free-delivery offer, payment methods, and whether this shop verifies phone numbers. Read this for any question about delivery or payment, and before proposing an order. No args.",
   view_cart:
     "What this shopper currently has in their cart, with line ids and the subtotal. No args."
 };
-
-/* -------------------------------------------------------------------------- */
-/*                           What the model answers                           */
-/* -------------------------------------------------------------------------- */
-
-/** The planning turn: which data to fetch, or which change to propose. */
-export const shoppingAgentPlanSchema = z.object({
-  action: z.unknown().optional(),
-  reply: z.string().trim().max(2000).optional(),
-  tools: z
-    .array(
-      z.object({
-        args: z.record(z.string(), z.unknown()).default({}),
-        tool: shoppingAgentToolSchema
-      })
-    )
-    .max(3)
-    .default([])
-});
-
-/**
- * The answering turn.
- *
- * `productIds` and `compareIds` are the whole reason this is not a plain text
- * chat: the model picks *which* products it is recommending, and the server
- * re-reads each one from the catalogue to build the card. A card therefore
- * always carries the shop's own live price, stock and image — never a figure the
- * model typed — and an id it invented produces no card at all.
- */
-export const shoppingAgentAnswerSchema = z.object({
-  action: z.unknown().optional(),
-  answer: z.string().trim().min(1).max(2000),
-  compareIds: z.array(productIdSchema).max(SHOPPING_AGENT_COMPARE_LIMIT).default([]),
-  followUps: z.array(z.string().trim().min(1).max(90)).max(3).default([]),
-  productIds: z.array(productIdSchema).max(SHOPPING_AGENT_ROW_LIMIT).default([])
-});
 
 /* -------------------------------------------------------------------------- */
 /*                                   Actions                                  */
 /* -------------------------------------------------------------------------- */
 
 /**
- * Everything the checkout form posts, except the four fields a shopper cannot
- * type into a chat.
+ * Everything the checkout form posts, except what a shopper cannot type into a
+ * chat.
  *
  * Narrowed from `checkoutSchema` rather than rewritten, so the agent cannot
  * propose an order shaped differently from the one the checkout page posts.
- * The four that are dropped:
+ * What is dropped:
  *
- * - `submissionId` — identifies one page load, and the service mints its own so
+ * - `submissionId` — identifies one proposal, and the service mints its own so
  *   a double-tapped Confirm cannot become two orders;
+ * - `checkoutScope` — names the Direct Checkout basket, and the card the shopper
+ *   approves is drawn from their cart;
+ * - `loyaltyOptIn`, `loyaltyPoints`, `loyaltyToken` — a consent and a spend the
+ *   shopper makes on the checkout page, never something a model ticks for them;
  * - `orderBumpProductId` — the checkout page's own tick-box offer, which belongs
  *   to that page and is priced by it;
  * - `verificationCode` — an SMS code the agent has no way to collect, and the
@@ -179,6 +166,10 @@ export const shoppingAgentAnswerSchema = z.object({
  */
 export const shoppingAgentOrderBodySchema = checkoutSchema
   .omit({
+    checkoutScope: true,
+    loyaltyOptIn: true,
+    loyaltyPoints: true,
+    loyaltyToken: true,
     orderBumpProductId: true,
     paymentNote: true,
     submissionId: true,
@@ -258,20 +249,39 @@ export const SHOPPING_AGENT_ACTION_WEIGHTS: Record<ShoppingAgentActionType, "hig
 /*                              The chat itself                               */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * One line of the conversation as the browser hands it back.
+ *
+ * `shown` and `note` are what the shopper can see and the sentence does not say:
+ * the cards under it, in order, and what became of a proposal. Without them "add
+ * the first one" points at nothing, and a line the shopper just confirmed is
+ * offered to them again. Like the rest of the transcript they are context and
+ * never authority — an id in here is re-read from this shop's catalogue before
+ * it becomes a card or a button.
+ */
 export const shoppingAgentMessageSchema = z.object({
   content: z.string().trim().min(1).max(2000),
-  role: z.enum(["assistant", "user"])
+  note: z.string().trim().max(2000).optional(),
+  role: z.enum(["assistant", "user"]),
+  shown: z
+    .array(z.object({ id: productIdSchema, title: z.string().trim().max(300) }))
+    .max(SHOPPING_AGENT_ROW_LIMIT)
+    .optional()
 });
 
 export type ShoppingAgentMessage = z.infer<typeof shoppingAgentMessageSchema>;
 
 export const shoppingAgentAskSchema = z.object({
-  history: z.array(shoppingAgentMessageSchema).max(8).default([]),
+  // Long enough that a name given before the address is still there when the
+  // order is proposed.
+  history: z.array(shoppingAgentMessageSchema).max(12).default([]),
   message: z
     .string()
     .trim()
     .min(1, "Tell me what you are looking for.")
-    .max(600, "That is a long message — try asking in a sentence or two.")
+    .max(600, "That is a long message — try asking in a sentence or two."),
+  /** The product page the shopper is on, so "is this in stock" has a this. */
+  productSlug: z.string().trim().min(1).max(200).optional().catch(undefined)
 });
 
 export type ShoppingAgentAskInput = z.input<typeof shoppingAgentAskSchema>;
@@ -298,6 +308,8 @@ export type ShoppingAgentProductCard = {
   imageAlt: string;
   imageUrl: string | null;
   price: string;
+  /** True when its options are priced differently and `price` is the lowest. */
+  priceFrom: boolean;
   /** True when the shopper must choose an option before this can be added. */
   requiresVariantChoice: boolean;
   shortDescription: string | null;
@@ -305,7 +317,7 @@ export type ShoppingAgentProductCard = {
 };
 
 export type ShoppingAgentComparison = {
-  products: Array<{ id: string; title: string }>;
+  products: Array<{ href: string; id: string; title: string }>;
   /** One row per attribute, values positionally aligned with `products`. */
   rows: Array<{ label: string; values: string[] }>;
 };
@@ -363,8 +375,16 @@ export type ShoppingAgentReply = {
   answer: string;
   comparison: ShoppingAgentComparison | null;
   followUps: string[];
+  /** The checkout page, when that is where this has to be finished. */
+  handoffHref: string | null;
   products: ShoppingAgentProductCard[];
   source: ShoppingAgentSource;
+  /**
+   * Identifies an order proposal, and is posted back with its Confirm. Pressing
+   * it twice, or again after the connection dropped, finds the order the first
+   * press made instead of buying the basket a second time.
+   */
+  submissionId: string | null;
   warnings: string[];
 };
 

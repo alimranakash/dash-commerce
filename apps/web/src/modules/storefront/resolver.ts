@@ -7,6 +7,7 @@ import {
   getCoPurchasedStorefrontProducts,
   getPairedStorefrontProducts
 } from "../merchandising/merchandising.service";
+import { getProductContentRecord } from "../product-content/product-content.repository";
 import { getProductIdsByTaxonomySlug } from "../products/product-taxonomy.service";
 import { getProductVariantConfiguration } from "../products/product-variants.service";
 import { getSearchResultsForStore } from "../search/search.service";
@@ -405,6 +406,13 @@ async function loadStorefrontProductBySlug(storeId: string, productSlug: string)
     variantConfiguration
   };
 }
+
+/**
+ * The product's highlights and search-engine fields, as the seller wrote or
+ * generated them. Request-scoped because the page's metadata and its body both
+ * read it. Callers reach it with a product this file already found public.
+ */
+export const getStorefrontProductContent = cache(getProductContentRecord);
 
 /**
  * Named products, in the order they were asked for.

@@ -13,6 +13,7 @@
 
 /** Every intent, in the order it is tested. First match wins. */
 export const STORE_COPILOT_INTENTS = [
+  "coupons",
   "inventory",
   "customers",
   "products",
@@ -24,8 +25,8 @@ export const STORE_COPILOT_INTENTS = [
 export type StoreCopilotIntent = (typeof STORE_COPILOT_INTENTS)[number];
 
 /**
- * Bangla and English together, because the store is Bangladeshi and half the
- * suggested prompts on the page are Bangla.
+ * Bangla, English and Bangla typed in English letters, because the store is
+ * Bangladeshi and all three are how its seller types.
  *
  * Matching is substring-based rather than on word boundaries: Bangla inflects by
  * suffix, so "স্টকে" and "স্টক" must both hit, and `\b` does not mean anything
@@ -37,18 +38,26 @@ export const STORE_COPILOT_INTENT_KEYWORDS: Record<
   Exclude<StoreCopilotIntent, "overview">,
   readonly string[]
 > = {
-  customers: ["customer", "buyer", "client", "গ্রাহক", "কাস্টমার", "ক্রেতা"],
+  // The briefing has no coupon data and cannot draft one. Recognised so it can
+  // say that, instead of answering "create a coupon" with today's revenue.
+  coupons: ["coupon", "discount code", "promo code", "কুপন", "ডিসকাউন্ট কোড", "kupon"],
+  customers: ["customer", "buyer", "client", "গ্রাহক", "কাস্টমার", "ক্রেতা", "grahok", "kreta"],
   inventory: [
     "stock",
     "inventory",
     "restock",
     "reorder",
-    "out of stock",
-    "low stock",
     "running out",
     "স্টক",
     "মজুদ",
-    "শেষ"
+    "মজুত",
+    // Never a bare "শেষ": it is also "last", as in "শেষ অর্ডার কোনটা?".
+    "শেষ হয়ে",
+    "শেষ হচ্ছে",
+    "শেষের পথে",
+    "ফুরিয়ে",
+    "stok",
+    "shesh hoye"
   ],
   orders: ["order", "pending", "delivery", "shipment", "অর্ডার", "ডেলিভারি", "পেন্ডিং"],
   products: [
@@ -56,13 +65,15 @@ export const STORE_COPILOT_INTENT_KEYWORDS: Record<
     "best seller",
     "bestseller",
     "best-selling",
+    "best selling",
     "top selling",
     "catalogue",
     "catalog",
     "পণ্য",
     "প্রোডাক্ট",
     "সেরা",
-    "বিক্রিত"
+    "বিক্রিত",
+    "ponno"
   ],
   revenue: [
     "revenue",
@@ -77,13 +88,17 @@ export const STORE_COPILOT_INTENT_KEYWORDS: Record<
     "earning",
     "turnover",
     "বিক্রি",
+    "বিক্রয়",
     "আয়",
-    "রেভিনিউ"
+    "রেভিনিউ",
+    "bikri",
+    "bikroy"
   ]
 };
 
 /**
- * Inventory is tested first and revenue last, and the order is the design.
+ * Inventory is tested before the rest and revenue last, and the order is the
+ * design.
  *
  * "Which products are low on stock" mentions products, and "how were sales this
  * month" mentions nothing else — so the more specific asks are tried before the
@@ -91,17 +106,43 @@ export const STORE_COPILOT_INTENT_KEYWORDS: Record<
  * matched, which is also the right answer to "how are we doing?".
  */
 export function classifyStoreCopilotQuestion(question: string): StoreCopilotIntent {
-  const text = question.toLowerCase();
+  const text = normalize(question);
 
   for (const intent of STORE_COPILOT_INTENTS) {
     if (intent === "overview") {
       continue;
     }
 
-    if (STORE_COPILOT_INTENT_KEYWORDS[intent].some((keyword) => text.includes(keyword))) {
+    if (
+      STORE_COPILOT_INTENT_KEYWORDS[intent].some((keyword) => text.includes(normalize(keyword)))
+    ) {
       return intent;
     }
   }
 
   return "overview";
+}
+
+/** Whether a stock question is about what has run out, not what is running low. */
+export function asksWhatIsSoldOut(question: string) {
+  return ["out of stock", "sold out", "স্টক আউট", "স্টকে নেই", "স্টক নেই", "stock nai"].some(
+    (phrase) => normalize(question).includes(normalize(phrase))
+  );
+}
+
+/** Words that only a question in Bangla has, as they are typed in English letters. */
+const BANGLISH =
+  /\b(koto|koyta|koita|kototuku|bikri|bikroy|taka|hoise|hoyeche|hoyse|ache|achhe|koro|koren|korun|dekhao|dekhan|banao|ajke|gotokal|kemon|mashe|maser|ponno|grahok|amar|kothay|keno)\b/i;
+
+/** Whether to answer in Bangla: Bengali script, or Bangla typed in English letters. */
+export function isBanglaQuestion(question: string) {
+  return /[\u0980-\u09ff]/.test(question) || BANGLISH.test(question);
+}
+
+/**
+ * "য়" is one character on some Bangla keyboards and two on others, and the two
+ * never match as typed. NFC makes them the same.
+ */
+function normalize(text: string) {
+  return text.normalize("NFC").toLowerCase();
 }

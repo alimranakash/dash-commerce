@@ -47,6 +47,8 @@ export type ProductPageQuery = {
   /** The id of the last product on the previous page. */
   cursor?: string | undefined;
   /** Matched against title and SKU, case-insensitively. */
+  /** Leave out the trash. Ignored when `status` names one status. */
+  excludeArchived?: boolean | undefined;
   search?: string | undefined;
   status?: ProductStatus | undefined;
   storeId: string;
@@ -72,7 +74,11 @@ export async function getProductPageForStore(query: ProductPageQuery) {
   return prisma.product.findMany({
     where: {
       storeId: query.storeId,
-      ...(query.status ? { status: query.status } : {}),
+      ...(query.status
+        ? { status: query.status }
+        : query.excludeArchived
+          ? { status: { not: "ARCHIVED" as const } }
+          : {}),
       ...(search
         ? {
             OR: [

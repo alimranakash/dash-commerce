@@ -44,7 +44,12 @@
  *   last-four hint, and only one function in the codebase decrypts a key;
  * - the prompt never carrying cost price, and the provider reader dropping keys
  *   the model invented;
- * - a JSON answer being readable when the model wraps it in a markdown fence.
+ * - a JSON answer being readable when the model wraps it in a markdown fence;
+ * - the rich-text editor's HTML never reaching a prompt, never counted against a
+ *   limit and never copied out of an answer;
+ * - the offline composer promising nothing the product row does not say;
+ * - the SEO fields and highlights actually being read by the storefront;
+ * - the studio starting from the store's saved language and tone.
  *
  * Run with: npm run verify:product-content
  */
@@ -55,6 +60,13 @@ import {
   composeProductContent,
   type ProductContentSubject
 } from "../apps/web/src/modules/product-content/product-content-composer";
+import {
+  cleanGeneratedValue,
+  clampContent,
+  contentPlainText,
+  splitFeatureLines,
+  splitKeywords
+} from "../apps/web/src/modules/product-content/product-content-text";
 import {
   buildProductContentSystemPrompt,
   buildProductContentUserPrompt,
@@ -69,6 +81,7 @@ import {
   PRODUCT_CONTENT_LANGUAGES,
   PRODUCT_CONTENT_LIMITS,
   PRODUCT_CONTENT_TONES,
+  productContentLength,
   PRODUCT_OWNED_CONTENT_FIELDS
 } from "../apps/web/src/modules/product-content/product-content.schema";
 
@@ -90,7 +103,9 @@ const SUBJECT: ProductContentSubject = {
   description: null,
   features: null,
   keywords: null,
+  options: null,
   price: "1450.00",
+  priceFrom: null,
   productId: "product_1",
   shortDescription: null,
   sku: "PNJ-014",
@@ -236,6 +251,7 @@ function main() {
   const user = buildProductContentUserPrompt({
     fields: PRODUCT_CONTENT_FIELDS,
     instructions: "Mention the Eid offer.",
+    language: "en",
     subject: { ...SUBJECT, description: "Cotton panjabi with a mandarin collar." }
   });
 
@@ -283,6 +299,251 @@ function main() {
     (fromModel.metaDescription?.length ?? 0) <= PRODUCT_CONTENT_LIMITS.metaDescription
   );
   check("a key the model invented is dropped", !("invented" in fromModel));
+
+  console.log("\n=== Copy saved by the rich-text editor ===");
+
+  const html =
+    "<p>Soft &amp; light <strong>cotton</strong></p><ul><li>Pre-shrunk</li><li>Size &lt; XL</li></ul><p></p>";
+
+  check(
+    "editor HTML reads as lines",
+    contentPlainText(html) === "Soft & light cotton\n\n- Pre-shrunk\n\n- Size < XL",
+    JSON.stringify(contentPlainText(html))
+  );
+  check(
+    "prose with a bare angle bracket stays prose",
+    contentPlainText("Fits a<b and 3>2") === "Fits a<b and 3>2"
+  );
+
+  const htmlPrompt = buildProductContentUserPrompt({
+    fields: ["title"],
+    instructions: null,
+    language: "bn",
+    subject: {
+      ...SUBJECT,
+      description: html,
+      keywords: "panjabi, eid",
+      shortDescription: "<p>Hi</p>"
+    }
+  });
+
+  check("no tag reaches the model", !/<\/?(p|strong|ul|li)>/.test(htmlPrompt));
+  check("the seller's keywords reach the model", htmlPrompt.includes("panjabi, eid"));
+  check(
+    "the language is the last thing the model reads",
+    /Write in Bangla[^\n]*$/.test(htmlPrompt),
+    "facts in the other language pull a small model towards them"
+  );
+
+  const longMarkup = `<p>${"<strong>word</strong> ".repeat(60)}</p>`;
+
+  check(
+    "markup is not counted against a description's limit",
+    longMarkup.length > PRODUCT_CONTENT_LIMITS.shortDescription &&
+      productContentLength("shortDescription", longMarkup) <=
+        PRODUCT_CONTENT_LIMITS.shortDescription &&
+      applyProductContentSchema.safeParse({
+        productId: "product_1",
+        values: { shortDescription: longMarkup }
+      }).success,
+    "the same count product.schema.ts makes, so the studio can save what the form can"
+  );
+
+  const roomy = generateProductContentSchema.safeParse({
+    draft: {
+      features: "A line of highlights\n".repeat(300),
+      shortDescription: longMarkup.repeat(5),
+      tags: Array.from({ length: 30 }, (_, index) => `tag ${index} ${"x".repeat(80)}`),
+      title: "Slim Fit Panjabi"
+    },
+    fields: ["title"]
+  });
+
+  check(
+    "another field being too long does not stop a draft",
+    roomy.success &&
+      (roomy.data.draft?.features?.length ?? 0) <= PRODUCT_CONTENT_LIMITS.features &&
+      roomy.data.draft?.tags.length === 20,
+    "what the engine is told is shortened, never refused"
+  );
+
+  const edited = generateProductContentSchema.parse({
+    edits: { features: "", title: "Slim Panjabi" },
+    fields: ["description"],
+    productId: "product_1"
+  });
+
+  check(
+    "unsaved edits say which fields were touched",
+    edited.edits?.title === "Slim Panjabi" &&
+      edited.edits.features === null &&
+      !("description" in edited.edits)
+  );
+
+  console.log("\n=== Tidying a model's answer ===");
+
+  check(
+    "bullets and numbering come off the highlights",
+    splitFeatureLines("- One\n• Two\n3. Three\n৪. Four\n5.5 inch screen\n100% cotton").join("|") ===
+      "One|Two|Three|Four|5.5 inch screen|100% cotton"
+  );
+  check(
+    "keywords are listed once each",
+    splitKeywords("Panjabi, #eid, panjabi\ncotton").join(",") === "Panjabi,eid,cotton"
+  );
+  check(
+    "markdown and tags are not copied onto the storefront",
+    cleanGeneratedValue("description", "<p>**Soft** cotton</p>\n## Fit\nSlim") ===
+      "Soft cotton\n\nFit\nSlim",
+    JSON.stringify(cleanGeneratedValue("description", "<p>**Soft** cotton</p>\n## Fit\nSlim"))
+  );
+  check(
+    "a caption keeps its hashtags",
+    cleanGeneratedValue("socialCaption", "New panjabi\n\n#Eid #Cotton") ===
+      "New panjabi\n\n#Eid #Cotton"
+  );
+  check(
+    "quotes around a title come off",
+    cleanGeneratedValue("title", '"Slim Fit"') === "Slim Fit"
+  );
+  check(
+    "an over-long sentence field ends at a sentence",
+    clampContent("metaDescription", `${"a".repeat(100)}. ${"b ".repeat(60)}`, 160) ===
+      `${"a".repeat(100)}.`
+  );
+  check(
+    "fields nested one level down are still read",
+    readProductContentJson({ content: { title: "Slim Fit Panjabi" } }, ["title"]).title ===
+      "Slim Fit Panjabi"
+  );
+
+  console.log("\n=== The offline composer promises nothing ===");
+
+  const claims =
+    /deliver|cash on|in stock|limited|nationwide|packag|by hand|materials|landed|curated|ডেলিভারি|ক্যাশ|সীমিত|স্টকে|প্যাকেজ|উপকরণ|হাতে|নতুন এসেছে/i;
+  const drafts = PRODUCT_CONTENT_LANGUAGES.flatMap((language) =>
+    PRODUCT_CONTENT_TONES.map((tone) => ({
+      name: `${language}/${tone}`,
+      unpriced: composeProductContent({
+        fields: PRODUCT_CONTENT_FIELDS,
+        language,
+        subject: { ...SUBJECT, price: null },
+        tone
+      }),
+      values: composeProductContent({
+        fields: PRODUCT_CONTENT_FIELDS,
+        language,
+        subject: SUBJECT,
+        tone
+      })
+    }))
+  );
+  const claiming = drafts.filter(({ values }) => claims.test(Object.values(values).join("\n")));
+
+  check(
+    "no delivery, payment, stock or quality claim in any language or tone",
+    claiming.length === 0,
+    claiming.map(({ name }) => name).join(", ")
+  );
+  check(
+    "the price is quoted in the caption and nowhere else",
+    drafts.every(({ values }) =>
+      PRODUCT_CONTENT_FIELDS.every(
+        (field) => /1450/.test(values[field] ?? "") === (field === "socialCaption")
+      )
+    ),
+    "the storefront shows the live one"
+  );
+  check(
+    "a product with no price yet is not offered for nothing",
+    drafts.every(({ unpriced }) => !/BDT|টাকা|null/.test(unpriced.socialCaption ?? ""))
+  );
+
+  const banglaCaption = composeProductContent({
+    fields: ["socialCaption"],
+    language: "bn",
+    subject: { ...SUBJECT, brand: null, categoryName: null, tags: [], title: "ঘড়ি" },
+    tone: "friendly"
+  }).socialCaption;
+
+  check("a Bangla hashtag keeps its vowel signs", Boolean(banglaCaption?.includes("#ঘড়ি")));
+
+  const described = { ...SUBJECT, description: "<p>Cotton panjabi with a mandarin collar.</p>" };
+  const summarised = { ...SUBJECT, shortDescription: "<p><strong>Slim</strong> and soft.</p>" };
+
+  check(
+    "a description the seller wrote is not offered a template instead",
+    !composeProductContent({
+      fields: ["description"],
+      language: "en",
+      subject: described,
+      tone: "friendly"
+    }).description &&
+      !composeProductContent({
+        fields: ["shortDescription"],
+        language: "en",
+        subject: summarised,
+        tone: "friendly"
+      }).shortDescription
+  );
+  check(
+    "and is what the meta description is made from, in its own language only",
+    composeProductContent({
+      fields: ["metaDescription"],
+      language: "en",
+      subject: described,
+      tone: "friendly"
+    }).metaDescription === "Cotton panjabi with a mandarin collar." &&
+      !composeProductContent({
+        fields: ["metaDescription"],
+        language: "bn",
+        subject: described,
+        tone: "friendly"
+      }).metaDescription?.includes("mandarin")
+  );
+
+  console.log("\n=== The storefront uses what is written ===");
+
+  const webSrc = join(process.cwd(), "apps", "web", "src");
+  const productPage = readFileSync(
+    join(webSrc, "app", "storefront", "[slug]", "products", "[productSlug]", "page.tsx"),
+    "utf8"
+  );
+  const productTemplate = readFileSync(
+    join(webSrc, "modules", "storefront", "templates", "general-default", "product-page.tsx"),
+    "utf8"
+  );
+
+  check(
+    "the SEO title, meta description and keywords reach the page's metadata",
+    /content\?\.seoTitle/.test(productPage) &&
+      /content\?\.metaDescription/.test(productPage) &&
+      /content\?\.keywords/.test(productPage)
+  );
+  check(
+    "the highlights reach the product page",
+    /highlights=\{splitFeatureLines\(content\?\.features\)\}/.test(productPage) &&
+      productTemplate.includes("highlights.map(")
+  );
+
+  const studio = readFileSync(join(MODULE_DIR, "components", "product-content-studio.tsx"), "utf8");
+  const studioPage = readFileSync(
+    join(webSrc, "app", "dashboard", "products", "[productId]", "content", "page.tsx"),
+    "utf8"
+  );
+
+  check(
+    "the studio starts from the store's saved language and tone",
+    studio.includes("(defaultLanguage)") &&
+      studio.includes("(defaultTone)") &&
+      studioPage.includes("defaultLanguage={defaults.language}") &&
+      studioPage.includes("defaultTone={defaults.tone}")
+  );
+  check(
+    "the studio edits the two descriptions in the editor that wrote them",
+    studio.includes("<ProductDescriptionEditor"),
+    "a textarea showed the seller raw tags"
+  );
 
   console.log("\n=== The API key never reaches the browser ===");
 

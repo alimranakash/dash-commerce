@@ -17,13 +17,27 @@ const OPENAI_ENDPOINT = "https://api.openai.com/v1/chat/completions";
 /** Long enough for a full product description, short enough not to hang a page. */
 const REQUEST_TIMEOUT_MS = 30000;
 
+/**
+ * How long to wait before each further try at an overloaded provider.
+ *
+ * Gemini answers 503 "high demand" in well under a second and usually accepts
+ * the same request a moment later, so giving up on the first one handed a
+ * seller the offline answer several times a day. Only a 5xx is tried again: a
+ * 4xx will fail the same way, a 429 wants longer than a page can wait, and a
+ * timeout has already cost the seller thirty seconds.
+ */
+const RETRY_DELAYS_MS = [700, 1800];
+
 export class AiProviderError extends Error {
   /** True when retrying could plausibly work — a timeout, a 5xx, a rate limit. */
   readonly retryable: boolean;
+  /** True for a 5xx: the provider answered at once that it is too busy. */
+  readonly overloaded: boolean;
 
-  constructor(message: string, retryable = false) {
+  constructor(message: string, retryable = false, overloaded = false) {
     super(message);
     this.name = "AiProviderError";
+    this.overloaded = overloaded;
     this.retryable = retryable;
   }
 }
@@ -45,6 +59,10 @@ export type AiCompletionRequest = {
  * JSON in a markdown fence produces a parse error the seller cannot act on.
  * `parseJsonObject` still strips a fence, because "asked for JSON" is not the
  * same as "always gets JSON".
+ *
+ * No `temperature`, here or for OpenAI: Google deprecated it from Gemini 3.5 on
+ * and says later models may refuse it, and OpenAI's reasoning models already
+ * answer 400 to anything but the default.
  */
 export async function requestGeminiCompletion(request: AiCompletionRequest) {
   const url = `${GEMINI_ENDPOINT}/${encodeURIComponent(request.model)}:generateContent`;
@@ -58,8 +76,7 @@ export async function requestGeminiCompletion(request: AiCompletionRequest) {
         }
       ],
       generationConfig: {
-        responseMimeType: "application/json",
-        temperature: 0.7
+        responseMimeType: "application/json"
       },
       systemInstruction: {
         parts: [{ text: request.system }]
@@ -92,8 +109,7 @@ export async function requestOpenAiCompletion(request: AiCompletionRequest) {
         { content: request.user, role: "user" }
       ],
       model: request.model,
-      response_format: { type: "json_object" },
-      temperature: 0.7
+      response_format: { type: "json_object" }
     },
     {
       Authorization: `Bearer ${request.apiKey}`
@@ -145,6 +161,27 @@ async function postJson(
   headers: Record<string, string>,
   providerLabel: string
 ): Promise<unknown> {
+  for (const delay of RETRY_DELAYS_MS) {
+    try {
+      return await postJsonOnce(url, body, headers, providerLabel);
+    } catch (error) {
+      if (!(error instanceof AiProviderError && error.overloaded)) {
+        throw error;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+
+  return postJsonOnce(url, body, headers, providerLabel);
+}
+
+async function postJsonOnce(
+  url: string,
+  body: unknown,
+  headers: Record<string, string>,
+  providerLabel: string
+): Promise<unknown> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
@@ -162,7 +199,8 @@ async function postJson(
     if (!response.ok) {
       throw new AiProviderError(
         await providerErrorMessage(response, providerLabel),
-        response.status === 429 || response.status >= 500
+        response.status === 429 || response.status >= 500,
+        response.status >= 500
       );
     }
 
