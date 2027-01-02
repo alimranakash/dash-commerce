@@ -8,6 +8,7 @@ import { receiptHref, SALE_PAYMENT_METHOD_LABELS, saleMoment } from "../sale-rec
 import { newSaleReturnHref } from "../sale-return";
 import { deleteSaleAction, voidSaleAction } from "../sale.actions";
 import type { SalePaymentMethod, SalePaymentStatus, SaleStatus, SaleType } from "../sale.schema";
+import { PrivateMetricCard } from "./private-metric-card";
 import { SalePaymentStatusBadge, SaleStatusBadge, saleTypeLabel } from "./sale-badges";
 
 type SaleListItem = {
@@ -84,9 +85,9 @@ export function SaleList({ canManage, currency, dateFrom, dateTo, error, filters
         {error ? <p className="form-error">{error}</p> : null}
 
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          <MetricCard label="Total Sales" value={formatMoney(metrics.total, currency)} />
+          <PrivateMetricCard label="Total Sales" value={formatMoney(metrics.total, currency)} />
           <MetricCard label="Today's Sales" value={formatMoney(metrics.today, currency)} />
-          <MetricCard label="This Month" value={formatMoney(metrics.thisMonth, currency)} />
+          <PrivateMetricCard label="This Month" value={formatMoney(metrics.thisMonth, currency)} />
           <MetricCard label="Pending Payments" value={formatMoney(metrics.pendingPayments, currency)} />
         </div>
 

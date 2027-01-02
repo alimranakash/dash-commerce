@@ -11,8 +11,8 @@
  */
 
 /* ---- Tailwind utilities ----------------------------------------------
-   494 overrides derived from 513 colour utilities
-   found across 1173 source files. */
+   496 overrides derived from 515 colour utilities
+   found across 1174 source files. */
 
 [data-theme="dark"] .divide-\[\#ececf5\] > :where(:not(:last-child)),
 [data-theme="dark"] .border-\[\#e6e6ee\],
@@ -39,6 +39,7 @@
   --tw-gradient-to: #111933;
 }
 
+[data-theme="dark"] .focus-visible\:ring-\[\#7c3aed\]\/10:focus-visible,
 [data-theme="dark"] .focus-within\:ring-\[\#7c3aed\]\/10:focus-within,
 [data-theme="dark"] .focus\:ring-\[\#7c3aed\]\/10:focus {
   --tw-ring-color: color-mix(in oklab, #8354d3 10%, transparent);
@@ -957,6 +958,7 @@
   border-color: color-mix(in oklab, var(--color-violet-500) 32%, var(--dm-border));
 }
 
+[data-theme="dark"] .focus-visible\:border-\[\#8b5cf6\]:focus-visible,
 [data-theme="dark"] .focus-within\:border-\[\#8b5cf6\]:focus-within,
 [data-theme="dark"] .focus\:border-\[\#8b5cf6\]:focus {
   border-color: #433366;
