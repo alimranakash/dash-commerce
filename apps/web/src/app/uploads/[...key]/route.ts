@@ -62,7 +62,46 @@ export async function GET(request: NextRequest, context: { params: Promise<{ key
     return new NextResponse(null, { headers, status: 304 });
   }
 
-  return new NextResponse(new Uint8Array(await readFile(path)), { headers, status: 200 });
+  const file = await readFile(path);
+
+  // Safari plays nothing from a server that cannot send part of a file.
+  if (!/^(?:audio|video)\//.test(contentType)) {
+    return new NextResponse(new Uint8Array(file), { headers, status: 200 });
+  }
+
+  const ranged = { ...headers, "Accept-Ranges": "bytes" };
+  const range = request.headers.get("range");
+  const part = range ? byteRange(range, file.length) : null;
+
+  if (part === "outside") {
+    return new NextResponse(null, {
+      headers: { ...ranged, "Content-Range": `bytes */${file.length}` },
+      status: 416
+    });
+  }
+
+  if (!part) {
+    return new NextResponse(new Uint8Array(file), { headers: ranged, status: 200 });
+  }
+
+  return new NextResponse(new Uint8Array(file.subarray(part.from, part.to + 1)), {
+    headers: { ...ranged, "Content-Range": `bytes ${part.from}-${part.to}/${file.length}` },
+    status: 206
+  });
+}
+
+/** One range, as a player asks for. Anything else is answered with the whole file. */
+function byteRange(header: string, size: number) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+
+  if (!match || (!match[1] && !match[2])) {
+    return null;
+  }
+
+  const from = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+  const to = match[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+
+  return from > to ? "outside" : { from, to };
 }
 
 function notFound() {

@@ -1,9 +1,5 @@
+import { readFile } from "node:fs/promises";
 import { hasPlanFeature } from "../billing/subscription-limits";
-import { getProductContentRecord } from "../product-content/product-content.repository";
-import { productDescriptionText } from "../products/product-description";
-import { getProductVariantConfiguration } from "../products/product-variants.service";
-import { storefrontCanonicalUrl } from "../seo/page-metadata";
-import { getStorefrontBySlug } from "../storefront/resolver";
 import type { PublishOutcome, PublishState, SocialPostContent } from "./providers/provider.types";
 import { SOCIAL_PUBLISHERS } from "./providers/registry";
 import { SocialApiError } from "./providers/social-http";
@@ -15,11 +11,17 @@ import {
   SocialPostingError,
   withAccountLock
 } from "./social-accounts.service";
-import { buildCaption, captionPrices, clip, type CaptionProduct } from "./social-caption";
+import { buildCaption, clip } from "./social-caption";
 import { canServePublicMedia, pruneSocialImages, socialImageUrls } from "./social-media-files";
-import { SOCIAL_PLATFORM_DEFINITIONS, type SocialPlatform } from "./social-platforms";
 import {
-  accountsWithUnfinishedPost,
+  formatsFor,
+  formatsOf,
+  SOCIAL_PLATFORM_DEFINITIONS,
+  type SocialPlatform,
+  type SocialPostFormat,
+  type SocialPostStatus
+} from "./social-platforms";
+import {
   cancelPostRecord,
   claimPost,
   createPostRecords,
@@ -33,11 +35,13 @@ import {
   listPostRecords,
   markAccountNeedsReconnect,
   requeuePostRecord,
+  unfinishedPosts,
   type ClaimedPost,
   type SocialPostRecord
 } from "./social-posting.repository";
 import { shareProductSchema, type ShareProductInput } from "./social-posting.schema";
-import type { SocialPostStatus } from "./social-platforms";
+import { loadPostingProduct, type PostingStore } from "./social-product";
+import { reelForPost } from "./social-reels.service";
 
 /* Queueing ------------------------------------------------------------------ */
 
@@ -73,16 +77,19 @@ export async function queueNewProductPosts(input: {
     const scheduledAt = new Date(Date.now() + settings.delayMinutes * 60_000);
 
     return await createPostRecords(
-      accounts.map((account) => ({
-        accountId: account.id,
-        accountName: account.name,
-        dedupeKey: `auto:${account.id}:${input.productId}`,
-        platform: account.platform,
-        productId: input.productId,
-        scheduledAt,
-        storeId: input.storeId,
-        trigger: "AUTO" as const
-      }))
+      accounts.flatMap((account) =>
+        formatsFor(account.platform, formatsOf(settings.postAs)).map((format) => ({
+          accountId: account.id,
+          accountName: account.name,
+          dedupeKey: `auto:${account.id}:${input.productId}${format === "REEL" ? ":reel" : ""}`,
+          format,
+          platform: account.platform,
+          productId: input.productId,
+          scheduledAt,
+          storeId: input.storeId,
+          trigger: "AUTO" as const
+        }))
+      )
     );
   } catch (error) {
     console.error("[social] a new product could not be queued:", error);
@@ -111,11 +118,20 @@ export async function shareProduct(storeId: string, input: ShareProductInput) {
     );
   }
 
-  const [accounts, busy] = await Promise.all([
+  const [accounts, busy, settings] = await Promise.all([
     findAccountsForPosting(storeId, { ids: data.accountIds }),
-    accountsWithUnfinishedPost(storeId, data.productId)
+    unfinishedPosts(storeId, data.productId),
+    getSocialPostingSettings(storeId)
   ]);
-  const free = accounts.filter((account) => !busy.has(account.id));
+  const free = accounts
+    .flatMap((account) =>
+      formatsFor(account.platform, data.formats ?? formatsOf(settings.postAs)).map((format) => ({
+        account,
+        format,
+        id: crypto.randomUUID()
+      }))
+    )
+    .filter(({ account, format }) => !busy.has(`${account.id}:${format}`));
 
   if (free.length === 0) {
     throw new SocialPostingError(
@@ -125,15 +141,15 @@ export async function shareProduct(storeId: string, input: ShareProductInput) {
     );
   }
 
-  const ids = free.map(() => crypto.randomUUID());
   const scheduledAt = new Date();
 
   await createPostRecords(
-    free.map((account, index) => ({
+    free.map(({ account, format, id }) => ({
       accountId: account.id,
       accountName: account.name,
       caption: data.caption || null,
-      id: ids[index]!,
+      format,
+      id,
       platform: account.platform,
       productId: data.productId,
       scheduledAt,
@@ -142,7 +158,7 @@ export async function shareProduct(storeId: string, input: ShareProductInput) {
     }))
   );
 
-  return ids;
+  return free.map(({ id }) => id);
 }
 
 export async function retryPost(storeId: string, postId: string) {
@@ -164,6 +180,7 @@ export type SocialPostView = {
   canCancel: boolean;
   canRetry: boolean;
   error: string | null;
+  format: SocialPostFormat;
   id: string;
   permalink: string | null;
   platform: SocialPlatform;
@@ -185,6 +202,7 @@ function toPostView(post: SocialPostRecord): SocialPostView {
     canCancel: post.status === "QUEUED",
     canRetry: (post.status === "FAILED" || post.status === "CANCELLED") && post.accountId !== null,
     error: post.error,
+    format: post.format,
     id: post.id,
     permalink: post.permalink,
     platform: post.platform,
@@ -198,54 +216,12 @@ function toPostView(post: SocialPostRecord): SocialPostView {
   };
 }
 
-type PostingStore = { currency: string; id: string; name: string; slug: string };
-
 /** The newest product on the storefront, for the settings page's preview. */
 export async function getCaptionPreviewProduct(store: PostingStore, hashtags: string) {
   const productId = await latestPublicProductId(store.id);
-  const loaded = productId ? await loadProduct(store, productId, hashtags) : null;
+  const loaded = productId ? await loadPostingProduct(store, productId, hashtags) : null;
 
   return loaded?.caption ?? null;
-}
-
-async function loadProduct(store: PostingStore, productId: string, hashtags: string) {
-  const product = await getProductForPosting(store.id, productId);
-
-  if (!product) {
-    return null;
-  }
-
-  const [storefront, content, options] = await Promise.all([
-    getStorefrontBySlug(store.slug),
-    getProductContentRecord(store.id, productId),
-    getProductVariantConfiguration(store.id, productId)
-  ]);
-
-  if (!storefront) {
-    return null;
-  }
-
-  const prices = captionPrices({
-    compareAtPrice: product.compareAtPrice === null ? null : Number(product.compareAtPrice),
-    currency: store.currency,
-    price: Number(product.price),
-    variantPrices: options.variants
-      .filter((variant) => variant.status === "ACTIVE")
-      .map((variant) => Number(variant.price))
-  });
-  const caption: CaptionProduct = {
-    ...prices,
-    description:
-      productDescriptionText(product.shortDescription) ||
-      productDescriptionText(product.description) ||
-      "",
-    hashtags,
-    link: storefrontCanonicalUrl(storefront, `/products/${product.slug}`),
-    store: store.name,
-    title: product.title
-  };
-
-  return { caption, custom: content?.socialCaption ?? null, images: product.images };
 }
 
 /* Sending ------------------------------------------------------------------- */
@@ -336,7 +312,7 @@ export async function runSocialPost(postId: string, recheckMs?: number) {
     const outcome = await withAccountLock(post.accountId, () => send(post, post.accountId!));
 
     if (outcome === null) {
-      // Unpublished, or signed out, between being found and being sent.
+      // Unpublished or signed out since it was found, or another reel is being made.
       await finishPost(post.id, {
         attempts: post.attempts,
         scheduledAt: new Date(Date.now() + 60_000),
@@ -395,14 +371,35 @@ async function buildContent(
   platform: SocialPlatform
 ): Promise<SocialPostContent | null> {
   const settings = await getSocialPostingSettings(post.store.id);
-  const product = await loadProduct(post.store, post.productId, settings.hashtags);
+  const product = await loadPostingProduct(post.store, post.productId, settings.hashtags);
 
   if (!product) {
     return null;
   }
 
   const rules = SOCIAL_PLATFORM_DEFINITIONS[platform];
-  const photos = product.images.slice(0, rules.maxImages).map((image) => image.url);
+  const words = {
+    altText: clip(product.caption.title, 200),
+    caption: buildCaption({
+      custom: post.caption ?? product.custom,
+      platform,
+      product: product.caption,
+      template: settings.captionTemplate
+    }),
+    link: product.caption.link,
+    title: product.caption.title
+  };
+
+  if (post.format === "REEL") {
+    const file = await reelForPost(post.store, post.productId, product, settings);
+
+    // Sent from here rather than fetched from us, so a reel needs no public address.
+    return file === null
+      ? null
+      : { ...words, imageUrls: [], video: await readFile(/*turbopackIgnore: true*/ file) };
+  }
+
+  const photos = product.images.slice(0, rules.maxImages);
 
   if (photos.length === 0 && rules.needsImage) {
     throw new SocialApiError(
@@ -427,18 +424,7 @@ async function buildContent(
     );
   }
 
-  return {
-    altText: clip(product.caption.title, 200),
-    caption: buildCaption({
-      custom: post.caption ?? product.custom,
-      platform,
-      product: product.caption,
-      template: settings.captionTemplate
-    }),
-    imageUrls,
-    link: product.caption.link,
-    title: product.caption.title
-  };
+  return { ...words, imageUrls, video: null };
 }
 
 async function recordOutcome(post: ClaimedPost, outcome: PublishOutcome, recheckMs?: number) {
@@ -449,7 +435,7 @@ async function recordOutcome(post: ClaimedPost, outcome: PublishOutcome, recheck
       Date.now();
 
     if (Date.now() - startedAt > PROCESSING_LIMIT_MS) {
-      throw new SocialApiError("permanent", "The platform never finished processing the photos.");
+      throw new SocialApiError("permanent", "The platform never finished processing the post.");
     }
 
     await finishPost(post.id, {

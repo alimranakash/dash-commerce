@@ -7,27 +7,47 @@ import { useUpgradePrompt } from "../../billing/components/plan-upgrade-provider
 import type { SocialAccountView } from "../social-accounts.service";
 import { shareProductAction, type SocialPostActionResult } from "../social-posts.actions";
 import type { SocialPostView } from "../social-posts.service";
-import { SOCIAL_PLATFORM_DEFINITIONS } from "../social-platforms";
+import {
+  formatsOf,
+  REEL_PLATFORMS,
+  SOCIAL_PLATFORM_DEFINITIONS,
+  type PostAs,
+  type SocialPostFormat
+} from "../social-platforms";
+import { ReelPreview } from "./reel-preview";
 import { SocialPostsList } from "./social-posts-list";
+
+const FORMATS: ReadonlyArray<{ label: string; value: SocialPostFormat }> = [
+  { label: "Photos", value: "PHOTOS" },
+  { label: "Reel", value: "REEL" }
+];
 
 /** Shares a product that already exists, and shows where it has been. */
 export function ProductShareCard({
   accounts,
   live,
+  postAs,
   posts,
   productId
 }: {
   accounts: SocialAccountView[];
   live: boolean;
+  /** What the settings send to Facebook and Instagram, ticked to start with. */
+  postAs: PostAs;
   posts: SocialPostView[];
   productId: string;
 }) {
   const usable = accounts.filter((account) => !account.needsReconnect);
   const [chosen, setChosen] = useState(() => usable.map((account) => account.id));
+  const [formats, setFormats] = useState<SocialPostFormat[]>(() => formatsOf(postAs));
   const [caption, setCaption] = useState("");
   const [result, setResult] = useState<SocialPostActionResult | null>(null);
   const [pending, startTransition] = useTransition();
   const { openUpgrade } = useUpgradePrompt();
+
+  const takesReel = accounts.some(
+    (account) => chosen.includes(account.id) && REEL_PLATFORMS.includes(account.platform)
+  );
 
   function share() {
     setResult(null);
@@ -35,6 +55,7 @@ export function ProductShareCard({
       const answer = await shareProductAction({
         accountIds: chosen,
         ...(caption.trim() ? { caption } : {}),
+        ...(takesReel ? { formats } : {}),
         productId
       });
 
@@ -91,6 +112,30 @@ export function ProductShareCard({
               </label>
             ))}
           </fieldset>
+          {takesReel ? (
+            <fieldset className="m-0 flex flex-wrap items-center gap-x-4 gap-y-2 border-0 p-0 text-sm text-[#30313d]">
+              <legend className="mb-1.5 p-0 text-sm font-medium text-[#292a34]">
+                On Facebook and Instagram, as
+              </legend>
+              {FORMATS.map(({ label, value }) => (
+                <label className="inline-flex cursor-pointer items-center gap-2" key={value}>
+                  <input
+                    checked={formats.includes(value)}
+                    className="accent-[#7c3aed]"
+                    onChange={(event) =>
+                      setFormats((current) =>
+                        event.target.checked
+                          ? [...current, value]
+                          : current.filter((format) => format !== value)
+                      )
+                    }
+                    type="checkbox"
+                  />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+          ) : null}
           <label className="grid gap-1.5 text-sm font-medium text-[#292a34]">
             Caption for this post (optional)
             <textarea
@@ -103,7 +148,9 @@ export function ProductShareCard({
           <div className="flex flex-wrap items-center gap-3">
             <button
               className="inline-flex h-11 items-center gap-2 rounded-lg bg-[#7548f5] px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#6436e8] disabled:cursor-not-allowed disabled:opacity-60"
-              disabled={pending || !live || chosen.length === 0}
+              disabled={
+                pending || !live || chosen.length === 0 || (takesReel && formats.length === 0)
+              }
               onClick={share}
               type="button"
             >
@@ -124,6 +171,12 @@ export function ProductShareCard({
           </div>
         </div>
       )}
+
+      {accounts.length > 0 ? (
+        <div className="mt-4 border-t border-[#ececf5] pt-4">
+          <ReelPreview disabled={!live} productId={productId} />
+        </div>
+      ) : null}
 
       {posts.length > 0 ? (
         <div className="mt-4 border-t border-[#ececf5] pt-1">

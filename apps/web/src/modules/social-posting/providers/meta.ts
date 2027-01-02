@@ -31,6 +31,11 @@ import {
  */
 
 const GRAPH_VERSION = "v27.0";
+/** Where files are sent. Meta could fetch a video itself, but only past the host's robots.txt. */
+const UPLOADS = "https://rupload.facebook.com";
+const UPLOAD_TIMEOUT_MS = 2 * 60_000;
+/** The reel's cover on Instagram: the first photo, once the words are in place. */
+const COVER_MS = 1000;
 const GRAPH = `https://graph.facebook.com/${GRAPH_VERSION}`;
 
 /**
@@ -201,6 +206,10 @@ function pageAccess(page: Record<string, unknown>) {
 
 export const facebookPublisher: SocialPublisher = {
   async publish(target, content) {
+    if (content.video) {
+      return publishFacebookReel(target, content.caption, content.video);
+    }
+
     const { accessToken } = target.credentials;
     const photoIds: string[] = [];
 
@@ -241,6 +250,93 @@ export const facebookPublisher: SocialPublisher = {
   }
 };
 
+/**
+ * Three steps: ask for a place, send the file, publish. Only the last shows
+ * anything to anyone, and nothing is asked after it, because a question that
+ * failed then would put the same reel up twice.
+ */
+async function publishFacebookReel(
+  target: PublishTarget,
+  caption: string,
+  video: Buffer
+): Promise<PublishOutcome> {
+  const auth = signed(target.app, target.credentials.accessToken);
+  const reels = `${GRAPH}/${target.externalId}/video_reels`;
+  const started = await graph("Facebook", {
+    form: { ...auth, upload_phase: "start" },
+    method: "POST",
+    url: reels
+  });
+  const videoId = requireText(started.video_id, "Facebook");
+
+  await uploadVideo("Facebook", `video-upload/${GRAPH_VERSION}/${videoId}`, target, video);
+
+  // A video Facebook cannot use is usually known within seconds.
+  for (let check = 0; check < 4; check += 1) {
+    const answer = await graph("Facebook", {
+      query: { ...auth, fields: "status" },
+      url: `${GRAPH}/${videoId}`
+    });
+    const status = asRecord(answer.status);
+    const failed = asRecord(status?.processing_phase)?.status === "error";
+
+    if (failed || ["error", "expired", "upload_failed"].includes(String(status?.video_status))) {
+      throw new SocialApiError("permanent", "Facebook could not use the video.");
+    }
+
+    if (status?.video_status === "ready") {
+      break;
+    }
+
+    await wait(2500);
+  }
+
+  await graph("Facebook", {
+    form: {
+      ...auth,
+      description: caption,
+      upload_phase: "finish",
+      video_id: videoId,
+      video_state: "PUBLISHED"
+    },
+    method: "POST",
+    publishes: true,
+    url: reels
+  });
+
+  return {
+    externalId: videoId,
+    kind: "published",
+    permalink: `https://www.facebook.com/reel/${videoId}`
+  };
+}
+
+async function uploadVideo(platform: string, path: string, target: PublishTarget, video: Buffer) {
+  const { body, ok } = await socialRequest({
+    binary: new Uint8Array(video),
+    headers: {
+      Authorization: `OAuth ${target.credentials.accessToken}`,
+      "Content-Type": "application/octet-stream",
+      file_size: String(video.length),
+      offset: "0"
+    },
+    method: "POST",
+    platform,
+    timeoutMs: UPLOAD_TIMEOUT_MS,
+    url: `${UPLOADS}/${path}`
+  });
+  const error = asRecord(body.error);
+
+  if (error) {
+    throw graphError(platform, error, false);
+  }
+
+  // The upload server has its own way of refusing, and mostly means "again".
+  if (!ok || body.success === false) {
+    throw new SocialApiError("retry", `${platform} did not accept the video.`);
+  }
+}
+
 export const instagramPublisher: SocialPublisher = {
   async publish(target, content) {
     const { accessToken } = target.credentials;
@@ -255,6 +351,26 @@ export const instagramPublisher: SocialPublisher = {
         ).id,
         "Instagram"
       );
+
+    if (content.video) {
+      const container = await create({
+        caption: content.caption,
+        media_type: "REELS",
+        share_to_feed: "true",
+        thumb_offset: String(COVER_MS),
+        upload_type: "resumable"
+      });
+
+      await uploadVideo(
+        "Instagram",
+        `ig-api-upload/${GRAPH_VERSION}/${container}`,
+        target,
+        content.video
+      );
+
+      return instagramPublisher.resume!(target, { container, reel: "1" });
+    }
+
     const [first, ...rest] = content.imageUrls;
 
     if (!first) {
@@ -291,7 +407,7 @@ export const instagramPublisher: SocialPublisher = {
     });
   },
 
-  /** Publishes the container once Instagram has finished fetching its photos. */
+  /** Publishes the container once Instagram has finished with its photos or video. */
   async resume(target: PublishTarget, state: PublishState): Promise<PublishOutcome> {
     const { accessToken } = target.credentials;
     const container = requireText(state.container, "Instagram");
@@ -309,12 +425,14 @@ export const instagramPublisher: SocialPublisher = {
       if (status.status_code === "ERROR" || status.status_code === "EXPIRED") {
         throw new SocialApiError(
           "permanent",
-          "Instagram could not use the product's photos. Try a different photo."
+          state.reel
+            ? "Instagram could not use the video."
+            : "Instagram could not use the product's photos. Try a different photo."
         );
       }
 
       if (check === 3) {
-        return { checkAfterMs: 60_000, kind: "processing", state: { container } };
+        return { checkAfterMs: 60_000, kind: "processing", state };
       }
 
       await wait(2500);
@@ -383,9 +501,9 @@ export function graphError(platform: string, error: Record<string, unknown>, pub
     return new SocialApiError("retry", `${platform}'s posting limit was reached.`, HOUR_MS);
   }
 
-  // Instagram: the photos are not ready yet.
+  // Instagram: the photos or video are not ready yet.
   if (code === 9007) {
-    return new SocialApiError("retry", `${platform} was still preparing the photos.`);
+    return new SocialApiError("retry", `${platform} was still preparing the post.`);
   }
 
   if (code === 1 || code === 2 || error.is_transient === true) {

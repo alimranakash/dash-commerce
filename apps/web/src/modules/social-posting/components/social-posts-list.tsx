@@ -74,7 +74,8 @@ function PostRow({
             </Link>
           ) : null}
           <span className={showProduct ? "text-xs text-[#85869a]" : "font-medium"}>
-            {label} · {post.accountName}
+            {label}
+            {post.format === "REEL" ? " reel" : ""} · {post.accountName}
           </span>
           <span
             className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${status.className}`}

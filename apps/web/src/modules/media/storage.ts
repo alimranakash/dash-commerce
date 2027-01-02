@@ -80,6 +80,13 @@ export function contentTypeForMediaKey(key: string): string | null {
     return "text/plain; charset=utf-8";
   }
 
+  // The same module's reels, and the music a shop uploaded for them.
+  const made = /[\\/]stores[\\/][^\\/]+[\\/]social[\\/](?:reel|music)-[\w-]+\.(mp4|m4a)$/.exec(key);
+
+  if (made) {
+    return made[1] === "mp4" ? "video/mp4" : "audio/mp4";
+  }
+
   return mediaContentTypes[extname(key).toLowerCase()] ?? null;
 }
 

@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { AUTO_MUSIC, isReelMusic } from "./reels/reel-music";
 import {
   CAPTION_TEMPLATE_LIMIT,
   countHashtags,
   DEFAULT_CAPTION_TEMPLATE,
   normalizeHashtags
 } from "./social-caption";
+import { POST_AS_OPTIONS } from "./social-platforms";
 
 export const POST_DELAY_OPTIONS = [0, 10, 30, 60, 180] as const;
 
@@ -29,17 +31,28 @@ export const socialPostingSettingsSchema = z.object({
     .transform(normalizeHashtags)
     .refine((value) => countHashtags(value) <= MAX_HASHTAGS, {
       message: `Use at most ${MAX_HASHTAGS} hashtags. Instagram refuses more.`
-    })
+    }),
+  postAs: z.enum(POST_AS_OPTIONS),
+  reelMusic: z.string().refine(isReelMusic, { message: "Choose one of the listed tracks." })
 });
 
 export type SocialPostingSettingsInput = z.input<typeof socialPostingSettingsSchema>;
-export type SocialPostingSettings = z.output<typeof socialPostingSettingsSchema>;
+export type SocialPostingSettings = z.output<typeof socialPostingSettingsSchema> & {
+  /** The storage key of the shop's own track. */
+  reelMusicFile: string | null;
+  /** What the file was called when it was uploaded. */
+  reelMusicName: string | null;
+};
 
 export const DEFAULT_SOCIAL_POSTING_SETTINGS: SocialPostingSettings = {
   captionTemplate: DEFAULT_CAPTION_TEMPLATE,
   delayMinutes: 0,
   enabled: false,
-  hashtags: ""
+  hashtags: "",
+  postAs: "BOTH",
+  reelMusic: AUTO_MUSIC,
+  reelMusicFile: null,
+  reelMusicName: null
 };
 
 /** The keys a platform admin copies out of a platform's developer site. */
@@ -91,6 +104,11 @@ export type TelegramConnectInput = z.input<typeof telegramConnectSchema>;
 export const shareProductSchema = z.object({
   accountIds: z.array(z.string().min(1)).min(1, "Choose at least one account.").max(50),
   caption: z.string().trim().max(5000, "Keep the caption under 5,000 characters.").optional(),
+  /** For Facebook and Instagram. Omitted, the shop's usual. */
+  formats: z
+    .array(z.enum(["PHOTOS", "REEL"]))
+    .min(1, "Choose photos, a reel, or both.")
+    .optional(),
   productId: z.string().min(1)
 });
 

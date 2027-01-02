@@ -1,4 +1,5 @@
 import { decryptSecret, encryptSecret } from "../../lib/secret-box";
+import { deleteStoredMediaFile } from "../media/storage";
 import type {
   ConnectableAccount,
   SocialCredentials,
@@ -7,6 +8,8 @@ import type {
 import { SOCIAL_PUBLISHERS } from "./providers/registry";
 import { SocialApiError } from "./providers/social-http";
 import { connectTelegram } from "./providers/telegram";
+import { OWN_MUSIC } from "./reels/reel-music";
+import { saveReelMusic } from "./reels/reel-upload";
 import { appForPlatform } from "./social-apps.service";
 import {
   cancelQueuedAutoPosts,
@@ -33,7 +36,7 @@ import {
   type SocialPostingSettingsInput,
   type TelegramConnectInput
 } from "./social-posting.schema";
-import type { SocialPlatform } from "./social-platforms";
+import { POST_AS_OPTIONS, type SocialPlatform } from "./social-platforms";
 
 /** Something the seller can act on, in words written for them. */
 export class SocialPostingError extends Error {
@@ -55,16 +58,41 @@ export type SocialAccountView = {
 };
 
 export async function getSocialPostingSettings(storeId: string): Promise<SocialPostingSettings> {
-  return (await getSettingRecord(storeId)) ?? DEFAULT_SOCIAL_POSTING_SETTINGS;
+  const record = await getSettingRecord(storeId);
+
+  return record
+    ? { ...record, postAs: POST_AS_OPTIONS.find((option) => option === record.postAs) ?? "BOTH" }
+    : DEFAULT_SOCIAL_POSTING_SETTINGS;
 }
 
 export async function saveSocialPostingSettings(
   storeId: string,
-  input: SocialPostingSettingsInput
+  input: SocialPostingSettingsInput,
+  /** A track just uploaded, in place of the one before. */
+  music?: { data: Buffer; name: string } | undefined
 ) {
   const data = socialPostingSettingsSchema.parse(input);
+  const before = await getSocialPostingSettings(storeId);
+  let { reelMusicFile, reelMusicName } = before;
 
-  await saveSettingRecord(storeId, data);
+  if (music) {
+    reelMusicFile = await saveReelMusic(storeId, music.data);
+    reelMusicName = music.name.slice(0, 120);
+
+    if (!reelMusicFile) {
+      throw new SocialPostingError("That file could not be read. Upload an MP3, M4A or WAV.");
+    }
+  }
+
+  if (data.reelMusic === OWN_MUSIC && !reelMusicFile) {
+    throw new SocialPostingError("Upload your music, or choose another track.");
+  }
+
+  await saveSettingRecord(storeId, { ...data, reelMusicFile, reelMusicName });
+
+  if (before.reelMusicFile && before.reelMusicFile !== reelMusicFile) {
+    await deleteStoredMediaFile(before.reelMusicFile);
+  }
 
   if (!data.enabled) {
     await cancelQueuedAutoPosts(storeId);

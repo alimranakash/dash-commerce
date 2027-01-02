@@ -8,6 +8,7 @@ import type { GatedResult } from "../billing/plan-features";
 import { PlanFeatureError, requirePlanFeature } from "../billing/subscription-limits";
 import { requireStoreManager, StoreAccessError } from "../stores/queries";
 import { SocialApiError } from "./providers/social-http";
+import { MUSIC_MAX_BYTES } from "./reels/reel-upload";
 import {
   connectChosenAccounts,
   connectTelegramAccount,
@@ -19,7 +20,7 @@ import {
 } from "./social-accounts.service";
 
 import { removeStoreSocialApp, saveStoreSocialApp, SocialAppError } from "./social-apps.service";
-import { isSocialOAuthProvider } from "./social-platforms";
+import { isSocialOAuthProvider, type PostAs } from "./social-platforms";
 import { saveVerificationFile } from "./social-verification-file";
 
 /**
@@ -50,12 +51,33 @@ export async function saveSocialPostingSettingsAction(
       await requirePlanFeature(storeId, "social_auto_post");
     }
 
-    await saveSocialPostingSettings(storeId, {
-      captionTemplate: text(formData, "captionTemplate"),
-      delayMinutes: text(formData, "delayMinutes") || "0",
-      enabled,
-      hashtags: text(formData, "hashtags")
-    });
+    const file = formData.get("reelMusicFile");
+    const upload = file instanceof File && file.size > 0 ? file : null;
+
+    if (upload) {
+      await requirePlanFeature(storeId, "social_auto_post");
+
+      if (upload.size > MUSIC_MAX_BYTES) {
+        throw new SocialPostingError("Keep the music file under 7 MB.");
+      }
+
+      if (formData.get("reelMusicRights") !== "on") {
+        throw new SocialPostingError("Confirm that you may use this music in an advertisement.");
+      }
+    }
+
+    await saveSocialPostingSettings(
+      storeId,
+      {
+        captionTemplate: text(formData, "captionTemplate"),
+        delayMinutes: text(formData, "delayMinutes") || "0",
+        enabled,
+        hashtags: text(formData, "hashtags"),
+        postAs: text(formData, "postAs") as PostAs,
+        reelMusic: text(formData, "reelMusic")
+      },
+      upload ? { data: Buffer.from(await upload.arrayBuffer()), name: upload.name } : undefined
+    );
 
     return "Saved.";
   });

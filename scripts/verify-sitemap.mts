@@ -292,6 +292,10 @@ check(
   renderDisallowAllRobotsTxt().includes("Disallow: /") &&
     !renderDisallowAllRobotsTxt().includes("Sitemap:")
 );
+check(
+  "…but lets Facebook and Instagram fetch a post's photos",
+  renderDisallowAllRobotsTxt().includes("Allow: /uploads/")
+);
 
 console.log("\n=== Tenancy and refusals ===");
 
@@ -333,13 +337,9 @@ check(
 );
 check(
   "the sitemap index refuses any host that serves no storefront",
-  indexRoute.includes('surface.kind !== "storefront"') &&
-    indexRoute.includes("status: 404")
+  indexRoute.includes('surface.kind !== "storefront"') && indexRoute.includes("status: 404")
 );
-check(
-  "so does each section",
-  sectionRoute.includes('surface.kind !== "storefront"')
-);
+check("so does each section", sectionRoute.includes('surface.kind !== "storefront"'));
 check(
   "robots.txt disallows the seller app and any unknown host",
   /surface\.kind === "seller-app" \|\| surface\.kind === "unresolved"/.test(robotsRoute) &&

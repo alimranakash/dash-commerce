@@ -19,6 +19,7 @@ import {
   type SocialPlatform
 } from "../social-platforms";
 import { POST_DELAY_OPTIONS, type SocialPostingSettings } from "../social-posting.schema";
+import { ReelSettingsFields } from "./reel-settings-fields";
 
 const initialState: SocialActionState = { status: "idle" };
 const inputClass =
@@ -64,7 +65,12 @@ export function SocialPostingSettingsForm({
   }, [openUpgrade, state]);
 
   return (
-    <form action={formAction} className="grid items-start gap-5 lg:grid-cols-2">
+    <form
+      action={formAction}
+      className="grid items-start gap-5 lg:grid-cols-2"
+      // React empties a form once its action ends, which would untick what was just saved.
+      onReset={(event) => event.preventDefault()}
+    >
       <fieldset
         className="m-0 grid min-w-0 gap-5 rounded-xl border border-[#ececf5] bg-white p-5 shadow-[0_8px_24px_rgba(62,54,114,0.04)]"
         disabled={!canManage}
@@ -107,6 +113,12 @@ export function SocialPostingSettingsForm({
           </span>
           <FieldError message={state.fieldErrors?.delayMinutes} />
         </label>
+
+        <ReelSettingsFields
+          error={state.fieldErrors?.postAs ?? state.fieldErrors?.reelMusic}
+          key={settings.reelMusicFile}
+          settings={settings}
+        />
 
         <div className="grid gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">

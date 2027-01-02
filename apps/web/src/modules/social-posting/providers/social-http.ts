@@ -36,6 +36,8 @@ export class SocialApiError extends Error {
 const TIMEOUT_MS = 20_000;
 
 export type SocialRequest = {
+  /** Sent as it is: a file. */
+  binary?: Uint8Array<ArrayBuffer>;
   /** Sent as a form. */
   form?: Record<string, string | undefined>;
   headers?: Record<string, string>;
@@ -47,6 +49,8 @@ export type SocialRequest = {
   /** True for the one request that makes the post visible. See `ambiguous`. */
   publishes?: boolean;
   query?: Record<string, string | undefined>;
+  /** For an upload, which takes longer than a question. */
+  timeoutMs?: number;
   url: string;
 };
 
@@ -78,7 +82,8 @@ export async function socialRequest(request: SocialRequest): Promise<SocialRespo
       },
       method: request.method ?? "GET",
       redirect: "error",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(request.timeoutMs ?? TIMEOUT_MS),
+      ...(request.binary ? { body: request.binary } : {}),
       ...(request.form ? { body: formBody(request.form) } : {}),
       ...(request.json !== undefined ? { body: JSON.stringify(request.json) } : {})
     });

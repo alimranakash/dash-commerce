@@ -61,7 +61,10 @@ export function renderRobotsTxt(input: {
  * live — but it is a half-built shop, and a crawler that indexes it now is
  * still showing those pages after launch. No sitemap line either: there is
  * nothing to submit.
+ *
+ * Uploads stay open, because Facebook and Instagram fetch a post's photos from
+ * the app's own host and obey this file when they do.
  */
 export function renderDisallowAllRobotsTxt() {
-  return "User-agent: *\nDisallow: /\n";
+  return "User-agent: *\nAllow: /uploads/\nDisallow: /\n";
 }

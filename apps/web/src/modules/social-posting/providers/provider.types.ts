@@ -34,6 +34,8 @@ export type SocialPostContent = {
   /** The product's page on the storefront. */
   link: string;
   title: string;
+  /** The finished reel, or null for a post of the photos. */
+  video: Buffer | null;
 };
 
 /** Where to resume a post the platform is still working on. */

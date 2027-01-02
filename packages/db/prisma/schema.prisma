@@ -3181,6 +3181,12 @@ enum SocialPostTrigger {
   MANUAL
 }
 
+enum SocialPostFormat {
+  PHOTOS
+  /// A short video made from the photos. Facebook and Instagram only.
+  REEL
+}
+
 enum SocialPostStatus {
   /// Waiting for its time, and for the product to be on the storefront.
   QUEUED
@@ -3236,6 +3242,13 @@ model StoreSocialPostingSetting {
   hashtags        String   @default("")
   /// Minutes between creating a product and posting it: time to fix a typo.
   delayMinutes    Int      @default(0)
+  /// "PHOTOS", "REEL" or "BOTH", for the platforms that take a reel.
+  postAs          String   @default("BOTH")
+  /// "auto", "own", or the id of a track in reels/reel-music.ts.
+  reelMusic       String   @default("auto")
+  /// The storage key of the shop's own track, and the name it was uploaded under.
+  reelMusicFile   String?
+  reelMusicName   String?
   store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @default(now()) @updatedAt
@@ -3298,13 +3311,14 @@ model SocialPost {
   accountId   String?
   accountName String
   platform    SocialPlatform
+  format      SocialPostFormat  @default(PHOTOS)
   trigger     SocialPostTrigger @default(AUTO)
   status      SocialPostStatus  @default(QUEUED)
   /// Words typed for this one share. Null builds the caption from the product
   /// as it is at the moment of posting.
   caption     String?
-  /// `auto:<accountId>:<productId>`, so a product is auto-posted to an account
-  /// once, ever. Null for a share by hand.
+  /// `auto:<accountId>:<productId>`, with `:reel` after it for a reel, so a
+  /// product is auto-posted to an account once, ever. Null for a share by hand.
   dedupeKey   String?           @unique
   /// When to try next.
   scheduledAt DateTime          @default(now())

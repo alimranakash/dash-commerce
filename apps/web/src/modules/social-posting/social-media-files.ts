@@ -21,7 +21,8 @@ const MAX_RATIO = 1.91;
 const KEEP_MS = 2 * 24 * 60 * 60 * 1000;
 /** A copy this fresh is reused by the next platform instead of being made again. */
 const REUSE_MS = 24 * 60 * 60 * 1000;
-const RENDITION_NAME = /^social-[0-9a-f]{40}\.jpg$/;
+/** Photo copies and reels, half-made ones too. Never a shop's own music. */
+const MADE_HERE = /^(?:social-[0-9a-f]{40}\.jpg|reel-[0-9a-f]{40}\.mp4(?:\.part)?)$/;
 
 /** The address the outside world reaches this server's uploads at. */
 export function publicMediaOrigin() {
@@ -48,7 +49,7 @@ export async function socialImageUrls(storeId: string, urls: string[]) {
   const sources: Array<{ buffer: Buffer; url: string } | { external: string }> = [];
 
   for (const url of urls) {
-    const buffer = await readSource(url);
+    const buffer = await readProductImage(url);
 
     if (buffer) {
       sources.push({ buffer, url });
@@ -121,7 +122,7 @@ async function displayRatio(buffer: Buffer) {
 }
 
 /** The file behind a stored image address, when it is one of ours. */
-async function readSource(url: string) {
+export async function readProductImage(url: string) {
   const inline = /^data:image\/[a-z+]+;base64,(.+)$/i.exec(url)?.[1];
 
   if (inline) {
@@ -168,7 +169,7 @@ function localPath(url: string) {
   return null;
 }
 
-/** Deletes copies the platforms fetched long ago. Touches nothing but our own copies. */
+/** Deletes copies and reels posted long ago. Touches nothing else in the folder. */
 export async function pruneSocialImages(now = Date.now()) {
   const stores = join(/*turbopackIgnore: true*/ process.cwd(), "public", "uploads", "stores");
 
@@ -177,7 +178,7 @@ export async function pruneSocialImages(now = Date.now()) {
 
     for (const name of await readdir(folder).catch(() => [])) {
       const path = join(folder, name);
-      const file = RENDITION_NAME.test(name) ? await stat(path).catch(() => null) : null;
+      const file = MADE_HERE.test(name) ? await stat(path).catch(() => null) : null;
 
       if (file && now - file.mtimeMs > KEEP_MS) {
         await unlink(path).catch(() => undefined);

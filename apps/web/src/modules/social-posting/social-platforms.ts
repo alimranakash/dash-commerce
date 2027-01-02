@@ -44,6 +44,28 @@ export type SocialPlatformDefinition = {
   short: string;
 };
 
+/** What a product becomes: a post of its photos, or a short video made from them. */
+export type SocialPostFormat = "PHOTOS" | "REEL";
+
+/** The seller's choice for the platforms that take both. */
+export const POST_AS_OPTIONS = ["BOTH", "PHOTOS", "REEL"] as const;
+
+export type PostAs = (typeof POST_AS_OPTIONS)[number];
+
+/** Where a reel can be posted by software with sound in it. Everywhere else gets the photos. */
+export const REEL_PLATFORMS: readonly SocialPlatform[] = ["FACEBOOK", "INSTAGRAM"];
+
+export function formatsOf(postAs: PostAs): SocialPostFormat[] {
+  return postAs === "BOTH" ? ["PHOTOS", "REEL"] : [postAs];
+}
+
+export function formatsFor(
+  platform: SocialPlatform,
+  wanted: readonly SocialPostFormat[]
+): SocialPostFormat[] {
+  return REEL_PLATFORMS.includes(platform) ? [...new Set(wanted)] : ["PHOTOS"];
+}
+
 export const SOCIAL_PLATFORM_DEFINITIONS: Record<SocialPlatform, SocialPlatformDefinition> = {
   FACEBOOK: {
     accountNoun: "Page",

@@ -24,7 +24,10 @@ import {
 import { getProductVariantConfiguration } from "../../../../../modules/products/product-variants.service";
 import { getProductByIdForStore } from "../../../../../modules/products/product.service";
 import { ProductShareCard } from "../../../../../modules/social-posting/components/product-share-card";
-import { listSocialAccounts } from "../../../../../modules/social-posting/social-accounts.service";
+import {
+  getSocialPostingSettings,
+  listSocialAccounts
+} from "../../../../../modules/social-posting/social-accounts.service";
 import { listSocialPosts } from "../../../../../modules/social-posting/social-posts.service";
 import { requireStore } from "../../../../../modules/stores/queries";
 
@@ -53,6 +56,7 @@ export default async function EditProductPage({ params }: EditProductPageProps) 
     content,
     aiEnabled,
     socialAccounts,
+    socialSettings,
     socialPosts
   ] = await Promise.all([
     getProductByIdForStore(store.id, productId),
@@ -70,6 +74,7 @@ export default async function EditProductPage({ params }: EditProductPageProps) 
     getProductContentFields(store.id, productId),
     canGenerateProductContent(store.id),
     listSocialAccounts(store.id),
+    getSocialPostingSettings(store.id),
     listSocialPosts(store.id, 10, productId)
   ]);
 
@@ -165,6 +170,7 @@ export default async function EditProductPage({ params }: EditProductPageProps) 
         <ProductShareCard
           accounts={socialAccounts}
           live={product.status === "ACTIVE" && product.visibility === "PUBLIC"}
+          postAs={socialSettings.postAs}
           posts={socialPosts}
           productId={product.id}
         />

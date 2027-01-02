@@ -1,5 +1,6 @@
 import { prisma, type Prisma } from "@dash/db";
 import { publicProductWhere } from "../storefront/resolver";
+import { REEL_MAX_PHOTOS } from "./reels/reel-plan";
 import type { SocialPostingSettings } from "./social-posting.schema";
 import { UNFINISHED_POST_STATUSES, type SocialPlatform } from "./social-platforms";
 
@@ -93,7 +94,16 @@ function usingPlatformApp(provider: string, platforms: SocialPlatform[]) {
 
 export async function getSettingRecord(storeId: string) {
   return prisma.storeSocialPostingSetting.findUnique({
-    select: { captionTemplate: true, delayMinutes: true, enabled: true, hashtags: true },
+    select: {
+      captionTemplate: true,
+      delayMinutes: true,
+      enabled: true,
+      hashtags: true,
+      postAs: true,
+      reelMusic: true,
+      reelMusicFile: true,
+      reelMusicName: true
+    },
     where: { storeId }
   });
 }
@@ -280,13 +290,14 @@ export async function findPostIds(storeId: string, ids: string[]) {
   ).map((post) => post.id);
 }
 
-export async function accountsWithUnfinishedPost(storeId: string, productId: string) {
+/** What is still on its way for a product, as `<accountId>:<format>`. */
+export async function unfinishedPosts(storeId: string, productId: string) {
   const posts = await prisma.socialPost.findMany({
-    select: { accountId: true },
+    select: { accountId: true, format: true },
     where: { productId, status: unfinished, storeId }
   });
 
-  return new Set(posts.map((post) => post.accountId));
+  return new Set(posts.map((post) => `${post.accountId}:${post.format}`));
 }
 
 const postView = {
@@ -294,6 +305,7 @@ const postView = {
   accountName: true,
   createdAt: true,
   error: true,
+  format: true,
   id: true,
   permalink: true,
   platform: true,
@@ -396,6 +408,7 @@ export async function claimPost(postId: string, now: Date) {
       attempts: true,
       caption: true,
       createdAt: true,
+      format: true,
       id: true,
       productId: true,
       state: true,
@@ -446,7 +459,7 @@ export async function getProductForPosting(storeId: string, productId: string) {
     select: {
       compareAtPrice: true,
       description: true,
-      images: { orderBy: { position: "asc" }, select: { url: true }, take: 4 },
+      images: { orderBy: { position: "asc" }, select: { url: true }, take: REEL_MAX_PHOTOS },
       price: true,
       shortDescription: true,
       slug: true,

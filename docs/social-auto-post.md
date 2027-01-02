@@ -62,6 +62,18 @@ and Public.
 journalctl -u dash-web | grep '\[scheduler\] ' | tail
 ```
 
+Facebook and Instagram can also get a **reel** (`modules/social-posting/reels/`): 8 to 20 seconds
+made from the product's photos, cut to music. The server makes it with ffmpeg, one at a time, using
+about 20 seconds of one core and 400 MB. ffmpeg comes with `npm ci` (`ffmpeg-static`, an optional
+package, so a failed download does not fail the release). If reels fail with "This server cannot
+make videos yet", run `npm ci` again, or `apt install ffmpeg`, or set `FFMPEG_PATH`.
+
+The tracks are in `apps/web/public/reel-music/`, all CC0, with their sources in `LICENSE.txt`. Only
+add one whose licence allows adverts. Meta's API cannot attach a song from its own library, so a
+trending song has to be added by hand in the app, on the reel the product page lets a seller download.
+
+Reels are uploaded straight to Meta, so they also work from localhost.
+
 Under `next dev` nothing goes out by itself; only Share now sends. Platforms download the
 photos from this server, so posts with photos need the public https site and fail from
 localhost with a message saying so.

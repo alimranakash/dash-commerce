@@ -14,6 +14,8 @@
  * - a sign-in only counts in the browser that started it, unaltered and in time;
  * - photos: one shape every platform takes, as JPEG, and no address fetched for
  *   a seller;
+ * - reels: cut on the beat within both platforms' limits, music licensed for
+ *   adverts only, the file sent in three steps and never published twice;
  * - app keys: a shop's own first, then the platform's, and the guide to making one;
  * - the wiring: the plan and role gates, tokens never reaching a page, posts
  *   queued after the product is saved, drafts waiting, and the scheduler apart
@@ -22,7 +24,7 @@
  * Run with: npm run verify:social-posting
  */
 import { readFileSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
@@ -37,6 +39,11 @@ const platforms = await import(`${modulePath}/social-platforms`);
 const schema = await import(`${modulePath}/social-posting.schema`);
 const oauth = await import(`${modulePath}/social-oauth-state`);
 const media = await import(`${modulePath}/social-media-files`);
+const music = await import(`${modulePath}/reels/reel-music`);
+const plans = await import(`${modulePath}/reels/reel-plan`);
+const frames = await import(`${modulePath}/reels/reel-frames`);
+const { soundFormat } = await import(`${modulePath}/reels/reel-upload`);
+const { contentTypeForMediaKey } = await import("../apps/web/src/modules/media/storage");
 const guides = await import(`${modulePath}/social-app-guides`);
 const { SocialApiError } = await import(`${modulePath}/providers/social-http`);
 const { SOCIAL_PUBLISHERS, SOCIAL_SIGN_INS } = await import(`${modulePath}/providers/registry`);
@@ -78,7 +85,13 @@ globalThis.fetch = (async (input: URL, init: RequestInit = {}) => {
 
   sent.push({
     body:
-      raw instanceof URLSearchParams ? Object.fromEntries(raw) : raw ? JSON.parse(String(raw)) : {},
+      raw instanceof URLSearchParams
+        ? Object.fromEntries(raw)
+        : raw instanceof Uint8Array
+          ? { bytes: raw.length }
+          : raw
+            ? JSON.parse(String(raw))
+            : {},
     headers: new Headers(init.headers),
     method: init.method ?? "GET",
     url
@@ -128,8 +141,10 @@ const content = (photos: number) => ({
   caption: "New in",
   imageUrls: Array.from({ length: photos }, (_, i) => `https://app.example.test/${i}.jpg`),
   link: "https://shop.example.test/products/x",
-  title: "Cotton Panjabi"
+  title: "Cotton Panjabi",
+  video: null as Buffer | null
 });
+const reel = { ...content(0), video: Buffer.alloc(1234) };
 
 const product = {
   description: "Soft cotton, made for hot days.",
@@ -265,15 +280,23 @@ const product = {
     captionTemplate: "{title}",
     delayMinutes: "10",
     enabled: true,
-    hashtags: "a b"
+    hashtags: "a b",
+    postAs: "BOTH",
+    reelMusic: "auto"
   };
 
   same("settings parse", schema.socialPostingSettingsSchema.parse(settings), {
     captionTemplate: "{title}",
     delayMinutes: 10,
     enabled: true,
-    hashtags: "#a #b"
+    hashtags: "#a #b",
+    postAs: "BOTH",
+    reelMusic: "auto"
   });
+  check(
+    "a track that is not on the list is refused",
+    !schema.socialPostingSettingsSchema.safeParse({ ...settings, reelMusic: "../x" }).success
+  );
   check(
     "an unlisted wait is refused",
     !schema.socialPostingSettingsSchema.safeParse({ ...settings, delayMinutes: "7" }).success
@@ -843,6 +866,171 @@ const product = {
 }
 
 {
+  section("reels");
+  const facebook = SOCIAL_PUBLISHERS.FACEBOOK;
+  const instagram = SOCIAL_PUBLISHERS.INSTAGRAM;
+  const start: [string, Answer] = ["/42/video_reels", { body: { video_id: "v1" } }];
+  const upload: [string, Answer] = [
+    "rupload.facebook.com/video-upload/v27.0/v1",
+    { body: { success: true } }
+  ];
+  const status = (video: string, processing = "in_progress"): [string, Answer] => [
+    "/v1?",
+    { body: { status: { processing_phase: { status: processing }, video_status: video } } }
+  ];
+
+  script(start, upload, status("processing"), status("ready"), [
+    "/42/video_reels",
+    { body: { success: true } }
+  ]);
+  same("Facebook: a reel is published once it is ready", await facebook.publish(target, reel), {
+    externalId: "v1",
+    kind: "published",
+    permalink: "https://www.facebook.com/reel/v1"
+  });
+  same(
+    "…the file goes up whole, with the token in a header and not the address",
+    [
+      sent[1]?.body.bytes,
+      sent[1]?.headers.get("authorization"),
+      sent[1]?.headers.get("file_size"),
+      sent[1]?.headers.get("offset"),
+      sent[1]?.url.search
+    ],
+    [1234, "OAuth SECRET-TOKEN", "1234", "0", ""]
+  );
+  same(
+    "…and the last request publishes it with its caption",
+    [sent[4]?.body.upload_phase, sent[4]?.body.video_state, sent[4]?.body.description],
+    ["finish", "PUBLISHED", "New in"]
+  );
+
+  script(start, upload, status("processing", "error"));
+  same(
+    "a video Facebook cannot use is never published",
+    [(await failure(() => facebook.publish(target, reel)))?.kind, sent.length],
+    ["permanent", 3]
+  );
+  script(start, ["rupload", { body: { debug_info: { retriable: true } }, status: 400 }]);
+  same(
+    "a failed upload is worth another try",
+    (await failure(() => facebook.publish(target, reel)))?.kind,
+    "retry"
+  );
+  script(start, upload, status("ready"), ["/42/video_reels", "timeout"]);
+  same(
+    "no answer to the last request is never sent again",
+    (await failure(() => facebook.publish(target, reel)))?.kind,
+    "ambiguous"
+  );
+
+  script(
+    ["/42/media", { body: { id: "r1" } }],
+    ["rupload.facebook.com/ig-api-upload/v27.0/r1", { body: { success: true } }],
+    ...Array.from({ length: 4 }, (): [string, Answer] => [
+      "status_code",
+      { body: { status_code: "IN_PROGRESS" } }
+    ])
+  );
+  const slow = await instagram.publish(target, reel);
+
+  same(
+    "Instagram: a reel is uploaded, shown in the feed, and waited for",
+    [sent[0]?.body.media_type, sent[0]?.body.share_to_feed, sent[1]?.body.bytes, slow.state],
+    ["REELS", "true", 1234, { container: "r1", reel: "1" }]
+  );
+  script(["/r1", { body: { status_code: "ERROR" } }]);
+  check(
+    "…and a refusal speaks of the video, not the photos",
+    Boolean((await failure(() => instagram.resume!(target, slow.state)))?.message.includes("video"))
+  );
+
+  same(
+    "only Facebook and Instagram get one",
+    platforms.SOCIAL_PLATFORMS.map((name: string) => [
+      name,
+      platforms.formatsFor(name, platforms.formatsOf("REEL"))[0]
+    ]).filter(([, format]: string[]) => format === "REEL"),
+    [
+      ["FACEBOOK", "REEL"],
+      ["INSTAGRAM", "REEL"]
+    ]
+  );
+
+  for (const track of music.REEL_TRACKS) {
+    for (let photos = 1; photos <= plans.REEL_MAX_PHOTOS + 1; photos += 1) {
+      const plan = plans.planReel({ bpm: track.bpm, photoCount: photos, seed: "p" });
+      const shown = new Set(plan.shots.map((shot: { photo: number }) => shot.photo));
+      const offBeat = plan.cuts.some((cut: number) => {
+        const beats = cut / plan.beatSeconds;
+
+        return Math.abs(beats - Math.round(beats)) > 1e-6;
+      });
+
+      if (
+        offBeat ||
+        plan.totalSeconds < 8 ||
+        plan.totalSeconds > 20 ||
+        shown.size !== Math.min(photos, plans.REEL_MAX_PHOTOS)
+      ) {
+        check(`${track.id} with ${photos} photos`, false, JSON.stringify(plan));
+      }
+    }
+  }
+
+  check("every reel is 8 to 20 seconds, cut on the beat, with every photo in it", true);
+  check(
+    "each track is there, and named in the licence file",
+    music.REEL_TRACKS.every(
+      (track: { id: string }) =>
+        readFileSync(`apps/web/public${music.reelTrackUrl(track.id)}`).length > 50_000 &&
+        read("apps/web/public/reel-music/LICENSE.txt").includes(track.id)
+    )
+  );
+  same(
+    "a product keeps its track, and products differ",
+    [
+      music.pickReelTrack("auto", "a").id === music.pickReelTrack("auto", "a").id,
+      new Set(Array.from({ length: 50 }, (_, index) => music.pickReelTrack("auto", `p${index}`).id))
+        .size > 5,
+      music.pickReelTrack("roof-tops", "a").id
+    ],
+    [true, true, "roof-tops"]
+  );
+  same(
+    "an emoji the font cannot draw is left out",
+    frames.drawable("নতুন ✨ 🧥\n পাঞ্জাবি 5"),
+    "নতুন পাঞ্জাবি 5"
+  );
+  same(
+    "only a plain colour reaches the drawing",
+    [frames.accentColor('"/><x'), frames.accentColor("#FACC15"), frames.textOn("#facc15")],
+    ["#6d3cf5", "#facc15", "#16161d"]
+  );
+  same(
+    "an upload is known by its bytes, and a playlist is not music",
+    [
+      soundFormat(Buffer.from("ID3\x04rest of it")),
+      soundFormat(Buffer.from("\0\0\0\x20ftypM4A ")),
+      soundFormat(Buffer.from("RIFF1234WAVE")),
+      soundFormat(Buffer.from("#EXTM3U\nhttp://169.254.169.254/"))
+    ],
+    ["mp3", "mov", "wav", null]
+  );
+  same(
+    "only this module's videos and music are served",
+    [
+      "/uploads/stores/s/social/reel-ab.mp4",
+      "/uploads/stores/s/social/music-a-b.m4a",
+      "/uploads/stores/s/x.mp4",
+      "/uploads/stores/s/social/other.mp4",
+      "/uploads/stores/s/social/reel-ab.mp4.part"
+    ].map(contentTypeForMediaKey),
+    ["video/mp4", "audio/mp4", null, null, null]
+  );
+}
+
+{
   section("photos");
   const origin = process.cwd();
   const folder = await mkdtemp(join(tmpdir(), "verify-social-"));
@@ -889,6 +1077,11 @@ const product = {
       );
     }
 
+    const social = "public/uploads/stores/s1/social";
+
+    await writeFile(`${social}/reel-${"a".repeat(40)}.mp4`, "x");
+    await writeFile(`${social}/reel-${"b".repeat(40)}.mp4.part`, "x");
+    await writeFile(`${social}/music-1-2.m4a`, "x");
     await media.pruneSocialImages(Date.now() + 3 * 24 * 60 * 60 * 1000);
     check(
       "old copies are cleared and the seller's own photo is not",
@@ -896,6 +1089,9 @@ const product = {
         (await readFile(join(folder, "public", new URL(urls[0]).pathname)).catch(() => null)) ===
           null
     );
+    same("…nor the shop's own music, while old reels are", (await readdir(social)).sort(), [
+      "music-1-2.m4a"
+    ]);
   } finally {
     process.chdir(origin);
     await rm(folder, { force: true, recursive: true });
@@ -991,7 +1187,7 @@ const product = {
   );
   check(
     "…and an account gets a product once, ever",
-    posts.includes("dedupeKey: `auto:${account.id}:${input.productId}`") &&
+    posts.includes("dedupeKey: `auto:${account.id}:${input.productId}${") &&
       repository.includes("skipDuplicates: true")
   );
   check(
@@ -1003,6 +1199,29 @@ const product = {
   check(
     "…and is read again as the storefront reads it",
     body(repository, "getProductForPosting").includes("publicProductWhere(storeId)")
+  );
+  const reels = read(`${base}/social-reels.service.ts`);
+  const reelRoute = read("apps/web/src/app/api/social/reel/route.ts");
+
+  check(
+    "one reel is made at a time, and a post waits for its turn unclaimed",
+    body(reels, "start").includes("reels.running.size > 0") &&
+      /file === null\s*\? null/.test(body(posts, "buildContent"))
+  );
+  check(
+    "a reel's photos come from our own disk",
+    !/fetch\(/.test(reels) && reels.includes("photos.map(readProductImage)")
+  );
+  check(
+    "the preview reads the signed-in store and its plan",
+    reelRoute.includes("await requireStore()") &&
+      reelRoute.includes('hasPlanFeature(store.id, "social_auto_post")')
+  );
+  check(
+    "uploading music needs the plan and the seller's word that they may use it",
+    /if \(upload\) \{\s*await requirePlanFeature[\s\S]*?reelMusicRights/.test(
+      body(accountActions, "saveSocialPostingSettingsAction")
+    )
   );
   check(
     "one post at a time for each account",
