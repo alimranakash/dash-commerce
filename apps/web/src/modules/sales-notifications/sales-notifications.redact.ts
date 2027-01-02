@@ -1,7 +1,7 @@
 import type { SalesNotificationNameDisplay } from "./sales-notifications.schema";
 
 /**
- * Turning an order row into a sentence a stranger may read.
+ * Turning an order or sale into a sentence a stranger may read.
  *
  * Its own module, with no database import, for two reasons. The storefront
  * service uses it to decide what the browser is ever sent; the dashboard's live

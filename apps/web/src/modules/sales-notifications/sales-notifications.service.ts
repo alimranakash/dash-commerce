@@ -1,10 +1,17 @@
 import { hasPlanFeature } from "../billing/subscription-limits";
 import { publicProductWhere } from "../storefront/resolver";
-import { redactBuyerName, resolveLocation } from "./sales-notifications.redact";
+import {
+  buildSalesNotificationEvents,
+  newestFirst,
+  salePurchasedAt,
+  type NotificationPurchase
+} from "./sales-notifications.events";
 import {
   countSalesNotificationCandidates,
+  countSalesNotificationSales,
   getSalesNotificationSettingRecord,
   listSalesNotificationCandidates,
+  listSalesNotificationSales,
   upsertSalesNotificationSettingRecord,
   type SalesNotificationSettingRecord
 } from "./sales-notifications.repository";
@@ -23,11 +30,10 @@ import {
 } from "./sales-notifications.schema";
 
 /**
- * Sales Notifications: settings, entitlement, and the redaction that turns an
- * order row into a sentence a stranger is allowed to read.
+ * Sales Notifications: settings, entitlement, and the reads whose rows
+ * `sales-notifications.events.ts` turns into sentences a stranger may read.
  *
- * The redaction is the reason this file exists rather than the component doing
- * it. An `Order` carries a full name, a phone number, an email and a street
+ * The redaction happens on the server rather than in the component. An `Order` carries a full name, a phone number, an email and a street
  * address, and the card needs two words of that. Deciding here means the browser
  * is never sent the rest — a customer's phone number cannot leak through a
  * storefront widget by way of a prop nobody looked at.
@@ -40,8 +46,10 @@ import {
 
 /** The store's standing with this feature, as both surfaces need to state it. */
 export type SalesNotificationCapability = {
-  /** Orders in the lookback window that could produce a card today. */
+  /** Orders in the lookback window that could produce a card today; 0 when orders are off. */
   eligibleOrders: number;
+  /** The same for completed counter sales. */
+  eligibleSales: number;
   /** The seller's switch. */
   enabled: boolean;
   /** The plan. */
@@ -79,18 +87,22 @@ export async function getSalesNotificationCapability(
   known?: SalesNotificationSettings
 ): Promise<SalesNotificationCapability> {
   const settings = known ?? (await getSalesNotificationSettings(storeId));
-  const [entitled, eligibleOrders] = await Promise.all([
+  const window = {
+    requirePublicProduct: settings.requirePublicProduct,
+    since: lookbackStart(settings.lookbackDays),
+    storeId
+  };
+  const [entitled, eligibleOrders, eligibleSales] = await Promise.all([
     hasPlanFeature(storeId, "sales_notifications"),
-    countSalesNotificationCandidates({
-      orderStatuses: settings.orderStatuses,
-      requirePublicProduct: settings.requirePublicProduct,
-      since: lookbackStart(settings.lookbackDays),
-      storeId
-    })
+    settings.includeOrders
+      ? countSalesNotificationCandidates({ ...window, orderStatuses: settings.orderStatuses })
+      : 0,
+    settings.includeSales ? countSalesNotificationSales(window) : 0
   ]);
 
   return {
     eligibleOrders,
+    eligibleSales,
     enabled: settings.enabled,
     entitled,
     live: settings.enabled && entitled
@@ -100,21 +112,22 @@ export async function getSalesNotificationCapability(
 /**
  * The cards this shop would show right now.
  *
- * One per order — a shopper does not need to be told three times that one
- * person bought three things — newest first, and never more than the seller's
- * own session cap, because sending more than the widget can display is only a
- * way to put extra customer data in the page source.
+ * One per order or sale — a shopper does not need to be told three times that
+ * one person bought three things — newest first across both, and never more than
+ * the seller's own session cap, because sending more than the widget can display
+ * is only a way to put extra customer data in the page source.
  *
  * Called from the storefront layout, so it runs on every page of a shop that has
- * the widget on. That is one indexed query with a `take`, which is the same
- * order of cost as the wishlist read already sitting beside it.
+ * the widget on: at most one indexed query with a `take` per source.
  */
 export async function getSalesNotificationFeed(input: {
   basePath: string;
   settings: SalesNotificationSettings;
   storeId: string;
 }): Promise<SalesNotificationEvent[]> {
-  const rows = await listSalesNotificationCandidates({
+  const purchases = await listPurchases({
+    includeOrders: input.settings.includeOrders,
+    includeSales: input.settings.includeSales,
     limit: input.settings.maxPerSession,
     orderStatuses: input.settings.orderStatuses,
     requirePublicProduct: input.settings.requirePublicProduct,
@@ -122,100 +135,158 @@ export async function getSalesNotificationFeed(input: {
     storeId: input.storeId
   });
 
-  // The one definition of "a shopper may see this product", read as a predicate
-  // rather than as a `where`. Derived from `publicProductWhere` itself so the
-  // two cannot drift: the query narrows by it when the seller asked for that,
-  // and this decides what a card may say when they did not.
-  const publicProduct = publicProductWhere(input.storeId);
-  const events: SalesNotificationEvent[] = [];
-  const seenOrders = new Set<string>();
-
-  for (const row of rows) {
-    if (events.length >= input.settings.maxPerSession) {
-      break;
-    }
-
-    if (seenOrders.has(row.order.id)) {
-      continue;
-    }
-
-    seenOrders.add(row.order.id);
-
-    const product = row.product;
-    const isPublic =
-      product?.status === publicProduct.status && product.visibility === publicProduct.visibility;
-
-    // A product a shopper can still open is **re-read**: `title` and `imageUrl`
-    // on `OrderItem` are a snapshot of the moment of sale, so a renamed or
-    // re-photographed product would otherwise advertise itself under an old name
-    // and send the shopper to a page that says something else.
-    //
-    // One that has been hidden, drafted or deleted keeps that snapshot and gets
-    // **no link**. The purchase still happened — that is what the card claims —
-    // but there is nowhere honest to send anyone, and re-reading a hidden
-    // product's current title would publish something the seller unpublished.
-    const image = input.settings.showProductImage
-      ? ((isPublic ? product.images[0]?.url : null) ?? row.imageUrl ?? null)
-      : null;
-
-    events.push({
-      buyer: redactBuyerName(row.order.customerName, input.settings.nameDisplay),
-      href: isPublic ? `${input.basePath}/products/${product.slug}` : null,
-      id: row.order.id,
-      imageUrl: image,
-      location: input.settings.showLocation
-        ? resolveLocation(row.order.shippingCity, row.order.shippingDistrict)
-        : null,
-      productTitle: isPublic ? product.title : row.title,
-      purchasedAt: row.order.createdAt.toISOString()
-    });
-  }
-
-  return events;
+  return buildSalesNotificationEvents({
+    basePath: input.basePath,
+    purchases,
+    settings: input.settings
+  });
 }
 
 /**
- * The most recent real order, unredacted, for the dashboard's live preview.
+ * The most recent real purchase, unredacted, for the dashboard's live preview.
  *
  * Deliberately *not* the storefront shape: the seller is shown their own
  * customer's actual name and town, and the preview applies the redaction in the
  * browser as they change the setting — which is the only way a privacy control
  * can be understood before it is published rather than after. This is data the
- * seller can already read on the orders page; nothing here reaches a shopper.
+ * seller can already read on the orders and sales pages; nothing here reaches a
+ * shopper.
  *
  * A fixed 90-day window rather than the seller's own: a shop that has just
  * narrowed the window to three days still deserves to see what the card looks
- * like, and the panel says separately how many orders actually qualify.
+ * like, and the panel says separately how many purchases actually qualify.
  */
 export async function getSalesNotificationPreviewSample(storeId: string) {
-  const rows = await listSalesNotificationCandidates({
+  // Both sources, every status and no product requirement, whatever the seller
+  // has chosen: this is the card's *appearance*, and a shop whose only orders
+  // are pending still has to be able to see what its own notification looks like
+  // before deciding to publish one.
+  const purchases = await listPurchases({
+    includeOrders: true,
+    includeSales: true,
     limit: 1,
-    // Every status and no product requirement, whatever the seller has chosen:
-    // this is the card's *appearance*, and a shop whose only orders are pending
-    // still has to be able to see what its own notification looks like before
-    // deciding to publish one.
     orderStatuses: [...SALES_NOTIFICATION_ORDER_STATUSES],
     requirePublicProduct: false,
     since: lookbackStart(90),
     storeId
   });
-  const row = rows[0];
+  const purchase = newestFirst(purchases)[0];
 
-  if (!row) {
+  if (!purchase) {
     return null;
   }
 
   return {
-    city: row.order.shippingCity,
-    customerName: row.order.customerName,
-    district: row.order.shippingDistrict,
-    imageUrl: row.product?.images[0]?.url ?? row.imageUrl ?? null,
-    productTitle: row.product?.title ?? row.title,
-    purchasedAt: row.order.createdAt.toISOString()
+    city: purchase.city,
+    customerName: purchase.buyerName,
+    district: purchase.district,
+    imageUrl: purchase.product?.imageUrl ?? purchase.sold.imageUrl,
+    productTitle: purchase.product?.title ?? purchase.sold.title,
+    purchasedAt: purchase.purchasedAt.toISOString()
   };
 }
 
-/** The oldest an order may be and still be worth announcing. */
+/** The qualifying orders and sales, each reduced to one unredacted purchase. */
+async function listPurchases(input: {
+  includeOrders: boolean;
+  includeSales: boolean;
+  limit: number;
+  orderStatuses: SalesNotificationOrderStatus[];
+  requirePublicProduct: boolean;
+  since: Date;
+  storeId: string;
+}): Promise<NotificationPurchase[]> {
+  const { limit, orderStatuses, requirePublicProduct, since, storeId } = input;
+  const [orderItems, sales] = await Promise.all([
+    input.includeOrders
+      ? listSalesNotificationCandidates({
+          limit,
+          orderStatuses,
+          requirePublicProduct,
+          since,
+          storeId
+        })
+      : [],
+    input.includeSales
+      ? listSalesNotificationSales({ limit, requirePublicProduct, since, storeId })
+      : []
+  ]);
+
+  // The one definition of "a shopper may see this product", read as a predicate
+  // rather than as a `where`. Derived from `publicProductWhere` itself so the
+  // two cannot drift: the query narrows by it when the seller asked for that,
+  // and this decides what a card may say when they did not.
+  const publicProduct = publicProductWhere(storeId);
+  const toProduct = (product: CandidateProduct | null) =>
+    product
+      ? {
+          imageUrl: product.images[0]?.url ?? null,
+          isPublic:
+            product.status === publicProduct.status &&
+            product.visibility === publicProduct.visibility,
+          slug: product.slug,
+          title: product.title
+        }
+      : null;
+
+  const purchases: NotificationPurchase[] = [];
+  const seenOrders = new Set<string>();
+
+  for (const row of orderItems) {
+    if (seenOrders.has(row.order.id)) {
+      continue;
+    }
+
+    seenOrders.add(row.order.id);
+    purchases.push({
+      buyerName: row.order.customerName,
+      city: row.order.shippingCity,
+      district: row.order.shippingDistrict,
+      id: row.order.id,
+      product: toProduct(row.product),
+      purchasedAt: row.order.createdAt,
+      sold: { imageUrl: row.imageUrl, title: row.title }
+    });
+  }
+
+  for (const sale of sales) {
+    const items = sale.items.map((item) => ({
+      product: toProduct(item.product),
+      title: item.productName
+    }));
+    // The line a shopper can open, when the sale has one.
+    const item = items.find((entry) => entry.product?.isPublic) ?? items[0];
+
+    if (!item) {
+      continue;
+    }
+
+    const address = sale.customer?.addresses[0];
+
+    purchases.push({
+      buyerName: sale.customer?.name ?? null,
+      city: address?.city ?? null,
+      district: address?.district ?? null,
+      id: sale.id,
+      product: item.product,
+      purchasedAt: salePurchasedAt(sale, sale.store.timezone),
+      // A sale line keeps no photo of its own.
+      sold: { imageUrl: null, title: item.title }
+    });
+  }
+
+  return purchases;
+}
+
+type CandidateProduct = {
+  images: Array<{ url: string }>;
+  slug: string;
+  status: string;
+  title: string;
+  visibility: string;
+};
+
+/** The oldest a purchase may be and still be worth announcing. */
 function lookbackStart(lookbackDays: number) {
   const days = Number.isFinite(lookbackDays) ? Math.max(1, Math.min(90, lookbackDays)) : 14;
 
@@ -235,6 +306,8 @@ function fromRecord(record: SalesNotificationSettingRecord): SalesNotificationSe
     displaySeconds: clamp(record.displaySeconds, 3, 30, SALES_NOTIFICATION_DEFAULTS.displaySeconds),
     enabled: record.enabled,
     gapSeconds: clamp(record.gapSeconds, 5, 300, SALES_NOTIFICATION_DEFAULTS.gapSeconds),
+    includeOrders: record.includeOrders,
+    includeSales: record.includeSales,
     initialDelaySeconds: clamp(
       record.initialDelaySeconds,
       0,

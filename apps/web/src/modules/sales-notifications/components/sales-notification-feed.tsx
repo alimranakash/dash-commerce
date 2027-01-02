@@ -238,7 +238,7 @@ function nextPhase(
     const nextIndex = phase.index + 1;
 
     if (nextIndex >= options.eventCount) {
-      // Out of orders. Looping starts the queue again — the same handful of real
+      // Out of purchases. Looping starts the queue again — the same handful of real
       // purchases, not new ones — and a seller who would rather it stopped than
       // repeat itself switches looping off.
       if (!options.loopFeed || options.eventCount === 0) {

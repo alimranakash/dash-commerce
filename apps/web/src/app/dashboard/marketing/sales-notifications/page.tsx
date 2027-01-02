@@ -42,8 +42,8 @@ export default async function SalesNotificationsPage() {
             <h1>Sales notifications</h1>
             <p className="auth-copy">
               A small card in the corner of your shop showing what other people have just bought.
-              Every one is a real order — there is no way to invent one here, which is what makes a
-              shopper believe the last one they saw.
+              Every one is a real order or counter sale — there is no way to invent one here, which
+              is what makes a shopper believe the last one they saw.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

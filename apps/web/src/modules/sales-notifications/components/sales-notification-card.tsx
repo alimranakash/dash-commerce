@@ -15,8 +15,8 @@ import type { SalesNotificationEvent } from "../sales-notifications.schema";
  *
  * Four things it does that the reference design does not:
  *
- * - **Says where the sentence came from.** The "Verified order" chip is not
- *   decoration; this widget only ever renders real orders, and that is the whole
+ * - **Says where the sentence came from.** The "Verified purchase" chip is not
+ *   decoration; this widget only ever renders real orders and sales, and that is the whole
  *   reason a shopper should believe it. A card that could have been typed into a
  *   settings box does not deserve the chip, and this codebase has nowhere to
  *   type one.
@@ -102,9 +102,9 @@ export function SalesNotificationCard({
         <span className="sn-card-link">{body}</span>
       )}
 
-      <span className="sn-verified" title="Drawn from a real order in this shop">
+      <span className="sn-verified" title="Drawn from a real purchase in this shop">
         <BadgeCheck aria-hidden="true" />
-        Verified order
+        Verified purchase
       </span>
 
       {onDismiss ? (

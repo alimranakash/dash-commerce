@@ -41,7 +41,7 @@ export async function SalesNotificationDock({ store }: { store: { id: string; sl
     storeId: store.id
   });
 
-  // A shop with no orders in the window shows nothing. There is deliberately no
+  // A shop with no purchases in the window shows nothing. There is deliberately no
   // fallback content: the only thing this widget is allowed to say is what
   // actually happened.
   if (events.length === 0) {

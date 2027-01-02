@@ -1,20 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { prisma, type Prisma } from "@dash/db";
 import { publicProductWhere } from "../storefront/resolver";
+import { notificationSaleWhere } from "./sales-notifications.events";
 import type { SalesNotificationOrderStatus } from "./sales-notifications.schema";
 
 /**
  * The only place that touches the database for Sales Notifications.
  *
- * Two reads and one write. The settings row is raw SQL for the reason
+ * The purchase reads and one settings row. The settings row is raw SQL for the reason
  * `ai-provider.repository.ts` gives — the model is in `schema.prisma`, so
  * `db:push` creates it, but a checkout that has not re-run `db:generate` has a
  * client that has never heard of it, and this row is read on **every storefront
  * page of every shop**. A widget nobody switched on must not be able to break a
  * storefront on a database nobody migrated.
  *
- * The event read is ordinary Prisma: `Order` and `OrderItem` are as old as the
- * app and no generated client is missing them.
+ * The purchase reads are ordinary Prisma: orders and sales are older than this
+ * widget and no generated client is missing them.
  */
 
 type SalesNotificationClient = Prisma.TransactionClient | typeof prisma;
@@ -24,6 +25,8 @@ export type SalesNotificationSettingRecord = {
   displaySeconds: number;
   enabled: boolean;
   gapSeconds: number;
+  includeOrders: boolean;
+  includeSales: boolean;
   initialDelaySeconds: number;
   lookbackDays: number;
   loopFeed: boolean;
@@ -45,6 +48,8 @@ const COLUMNS = [
   "displaySeconds",
   "enabled",
   "gapSeconds",
+  "includeOrders",
+  "includeSales",
   "initialDelaySeconds",
   "lookbackDays",
   "loopFeed",
@@ -228,6 +233,106 @@ export async function countSalesNotificationCandidates(input: {
   });
 }
 
+/**
+ * The counter sales a card may be drawn from, newest first, one row per sale.
+ *
+ * Which ones qualify is `notificationSaleWhere`. The customer is read for a name
+ * and a town and nothing else: the street a counter customer gave lives in
+ * `addressLine1`, which is deliberately not selected, so an address without a
+ * town in it is skipped for an older one that has one.
+ */
+export async function listSalesNotificationSales(input: {
+  limit: number;
+  requirePublicProduct: boolean;
+  since: Date;
+  storeId: string;
+}) {
+  const publicItem = { product: publicProductWhere(input.storeId) };
+
+  return prisma.sale.findMany({
+    orderBy: [{ saleDate: "desc" }, { completedAt: "desc" }],
+    select: {
+      completedAt: true,
+      createdAt: true,
+      customer: {
+        select: {
+          addresses: {
+            orderBy: {
+              createdAt: "desc"
+            },
+            select: {
+              city: true,
+              district: true
+            },
+            take: 1,
+            where: {
+              OR: [{ city: { not: null } }, { district: { not: "" } }],
+              storeId: input.storeId
+            }
+          },
+          name: true
+        }
+      },
+      id: true,
+      items: {
+        orderBy: {
+          id: "asc"
+        },
+        select: {
+          product: {
+            select: {
+              images: {
+                orderBy: {
+                  position: "asc"
+                },
+                select: {
+                  url: true
+                },
+                take: 1
+              },
+              slug: true,
+              status: true,
+              title: true,
+              visibility: true
+            }
+          },
+          productName: true
+        },
+        ...(input.requirePublicProduct ? { where: publicItem } : {})
+      },
+      saleDate: true,
+      store: {
+        select: {
+          timezone: true
+        }
+      }
+    },
+    take: input.limit,
+    where: {
+      ...notificationSaleWhere(input.storeId, input.since),
+      items: {
+        some: input.requirePublicProduct ? publicItem : {}
+      }
+    }
+  });
+}
+
+/** How many counter sales are eligible today, beside the order count above. */
+export async function countSalesNotificationSales(input: {
+  requirePublicProduct: boolean;
+  since: Date;
+  storeId: string;
+}) {
+  return prisma.sale.count({
+    where: {
+      ...notificationSaleWhere(input.storeId, input.since),
+      items: {
+        some: input.requirePublicProduct ? { product: publicProductWhere(input.storeId) } : {}
+      }
+    }
+  });
+}
+
 export function ensureSalesNotificationSchema(db: SalesNotificationClient = prisma) {
   if (db !== prisma) {
     return createSalesNotificationSchema(db);
@@ -249,6 +354,8 @@ async function createSalesNotificationSchema(db: SalesNotificationClient) {
       "nameDisplay" TEXT NOT NULL DEFAULT 'initial',
       "orderStatuses" TEXT NOT NULL DEFAULT 'PENDING,CONFIRMED,PROCESSING,COMPLETED,CANCELLED',
       "requirePublicProduct" BOOLEAN NOT NULL DEFAULT false,
+      "includeOrders" BOOLEAN NOT NULL DEFAULT true,
+      "includeSales" BOOLEAN NOT NULL DEFAULT true,
       "position" TEXT NOT NULL DEFAULT 'bottom-left',
       "showLocation" BOOLEAN NOT NULL DEFAULT true,
       "showOnMobile" BOOLEAN NOT NULL DEFAULT true,
@@ -271,7 +378,7 @@ async function createSalesNotificationSchema(db: SalesNotificationClient) {
   // For databases that already have the table: `CREATE TABLE IF NOT EXISTS` is a
   // no-op on those, so a column added after the table shipped needs its own
   // idempotent statement — the same pattern `ai-provider.repository.ts` uses for
-  // `shoppingAgentEnabled`. Both defaults match `SALES_NOTIFICATION_DEFAULTS`,
+  // `shoppingAgentEnabled`. The defaults match `SALES_NOTIFICATION_DEFAULTS`,
   // so a shop that saved settings before these existed keeps behaving the way
   // the dashboard says it does.
   await db.$executeRawUnsafe(
@@ -279,6 +386,12 @@ async function createSalesNotificationSchema(db: SalesNotificationClient) {
   );
   await db.$executeRawUnsafe(
     `ALTER TABLE "${schema}"."StoreSalesNotificationSetting" ADD COLUMN IF NOT EXISTS "requirePublicProduct" BOOLEAN NOT NULL DEFAULT false`
+  );
+  await db.$executeRawUnsafe(
+    `ALTER TABLE "${schema}"."StoreSalesNotificationSetting" ADD COLUMN IF NOT EXISTS "includeOrders" BOOLEAN NOT NULL DEFAULT true`
+  );
+  await db.$executeRawUnsafe(
+    `ALTER TABLE "${schema}"."StoreSalesNotificationSetting" ADD COLUMN IF NOT EXISTS "includeSales" BOOLEAN NOT NULL DEFAULT true`
   );
 }
 

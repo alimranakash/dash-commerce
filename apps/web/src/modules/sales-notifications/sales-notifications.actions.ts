@@ -51,6 +51,8 @@ export async function saveSalesNotificationsAction(
       displaySeconds: numberField(formData, "displaySeconds", "displaySeconds"),
       enabled: checkboxField(formData, "enabled"),
       gapSeconds: numberField(formData, "gapSeconds", "gapSeconds"),
+      includeOrders: checkboxField(formData, "includeOrders"),
+      includeSales: checkboxField(formData, "includeSales"),
       initialDelaySeconds: numberField(formData, "initialDelaySeconds", "initialDelaySeconds"),
       lookbackDays: numberField(formData, "lookbackDays", "lookbackDays"),
       loopFeed: checkboxField(formData, "loopFeed"),
@@ -71,7 +73,7 @@ export async function saveSalesNotificationsAction(
 
     const settings = await saveSalesNotificationSettings(store.id, input);
     // Read back rather than assumed from `input.enabled`: a store switched on
-    // whose plan has since lapsed is not live, and a shop with no recent orders
+    // whose plan has since lapsed is not live, and a shop with no recent purchases
     // will show nothing whatever the switch says. The panel has to be able to
     // say both.
     const capability = await getSalesNotificationCapability(store.id);
@@ -86,9 +88,9 @@ export async function saveSalesNotificationsAction(
     return {
       capability,
       message: capability.live
-        ? capability.eligibleOrders > 0
+        ? capability.eligibleOrders + capability.eligibleSales > 0
           ? "Sales notifications are live on your storefront."
-          : "Saved. Nothing will show yet — there are no orders in the window you chose."
+          : "Saved. Nothing will show yet — there are no purchases in the window you chose."
         : "Sales notifications are switched off.",
       settings,
       status: "success"

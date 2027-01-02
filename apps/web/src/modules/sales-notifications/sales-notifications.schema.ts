@@ -4,13 +4,14 @@ import { z } from "zod";
  * Sales Notifications — the storefront's social-proof toast.
  *
  * One rule decides the shape of everything in this module: **an event is a real
- * order or it does not exist.** There is no "simulated activity" mode, no
- * generator, and no seed list a seller can type names into. A shop with no
- * orders in the window shows nothing, and that is the correct outcome — the
+ * purchase or it does not exist** — a storefront order, or a sale staff recorded
+ * on the Sales page. There is no "simulated activity" mode, no generator, and no
+ * seed list a seller can type names into. A shop that sold nothing in the
+ * window shows nothing, and that is the correct outcome — the
  * whole value of the card is that a shopper can trust the sentence on it, and a
  * fabricated one is a lie told in the seller's name to their own customers.
  *
- * What the seller *does* control is how much of a real order is repeated in
+ * What the seller *does* control is how much of a real purchase is repeated in
  * public: how the buyer is named, whether the town shows, how often a card
  * appears and for how long. Those are the knobs below.
  */
@@ -63,12 +64,16 @@ export type SalesNotificationSettings = {
   displaySeconds: number;
   enabled: boolean;
   gapSeconds: number;
+  /** Whether storefront orders make cards. */
+  includeOrders: boolean;
+  /** Whether completed sales from the Sales page make cards. */
+  includeSales: boolean;
   initialDelaySeconds: number;
   lookbackDays: number;
   loopFeed: boolean;
   maxPerSession: number;
   nameDisplay: SalesNotificationNameDisplay;
-  /** Which order statuses qualify. At least one, or nothing could ever show. */
+  /** Which order statuses qualify. At least one. Says nothing about sales. */
   orderStatuses: SalesNotificationOrderStatus[];
   position: SalesNotificationPosition;
   /**
@@ -101,6 +106,8 @@ export const SALES_NOTIFICATION_DEFAULTS: SalesNotificationSettings = {
   displaySeconds: 6,
   enabled: false,
   gapSeconds: 18,
+  includeOrders: true,
+  includeSales: true,
   initialDelaySeconds: 8,
   lookbackDays: 14,
   loopFeed: true,
@@ -123,28 +130,35 @@ export const SALES_NOTIFICATION_DEFAULTS: SalesNotificationSettings = {
  * load-bearing as the floors — `lookbackDays` caps at 90 because "just
  * purchased" over an order from March is the same untruth as inventing one.
  */
-export const salesNotificationSettingsSchema = z.object({
-  displaySeconds: z.coerce.number().int().min(3).max(30),
-  enabled: z.boolean(),
-  gapSeconds: z.coerce.number().int().min(5).max(300),
-  initialDelaySeconds: z.coerce.number().int().min(0).max(120),
-  lookbackDays: z.coerce.number().int().min(1).max(90),
-  loopFeed: z.boolean(),
-  maxPerSession: z.coerce.number().int().min(1).max(30),
-  nameDisplay: z.enum(SALES_NOTIFICATION_NAME_DISPLAYS),
-  // At least one: an empty set is a widget that is on and can never show
-  // anything, which reads as broken rather than as switched off.
-  orderStatuses: z
-    .array(z.enum(SALES_NOTIFICATION_ORDER_STATUSES))
-    .min(1, "Choose at least one order status.")
-    .transform((values) => [...new Set(values)]),
-  position: z.enum(SALES_NOTIFICATION_POSITIONS),
-  requirePublicProduct: z.boolean(),
-  showLocation: z.boolean(),
-  showOnMobile: z.boolean(),
-  showProductImage: z.boolean(),
-  showTimeAgo: z.boolean()
-});
+export const salesNotificationSettingsSchema = z
+  .object({
+    displaySeconds: z.coerce.number().int().min(3).max(30),
+    enabled: z.boolean(),
+    gapSeconds: z.coerce.number().int().min(5).max(300),
+    includeOrders: z.boolean(),
+    includeSales: z.boolean(),
+    initialDelaySeconds: z.coerce.number().int().min(0).max(120),
+    lookbackDays: z.coerce.number().int().min(1).max(90),
+    loopFeed: z.boolean(),
+    maxPerSession: z.coerce.number().int().min(1).max(30),
+    nameDisplay: z.enum(SALES_NOTIFICATION_NAME_DISPLAYS),
+    // At least one: an empty set is a widget that is on and can never show
+    // anything, which reads as broken rather than as switched off.
+    orderStatuses: z
+      .array(z.enum(SALES_NOTIFICATION_ORDER_STATUSES))
+      .min(1, "Choose at least one order status.")
+      .transform((values) => [...new Set(values)]),
+    position: z.enum(SALES_NOTIFICATION_POSITIONS),
+    requirePublicProduct: z.boolean(),
+    showLocation: z.boolean(),
+    showOnMobile: z.boolean(),
+    showProductImage: z.boolean(),
+    showTimeAgo: z.boolean()
+  })
+  .refine((value) => value.includeOrders || value.includeSales, {
+    // The same reason the status list may not be empty.
+    message: "Choose at least one of storefront orders and counter sales."
+  });
 
 export type SalesNotificationSettingsInput = z.infer<typeof salesNotificationSettingsSchema>;
 

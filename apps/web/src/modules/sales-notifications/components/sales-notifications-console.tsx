@@ -28,7 +28,7 @@ const unlockingPlan = minPlanForFeature(FEATURE);
 
 const initialState: SalesNotificationSettingsState = { status: "idle" };
 
-/** What the preview stands in with when the shop has taken no orders yet. */
+/** What the preview stands in with when the shop has sold nothing yet. */
 const EXAMPLE_SAMPLE: PreviewSample = {
   city: "Dhaka",
   customerName: "Rahim Uddin",
@@ -40,7 +40,8 @@ const EXAMPLE_SAMPLE: PreviewSample = {
 
 export type PreviewSample = {
   city: string | null;
-  customerName: string;
+  /** Null for a walk-in sale. */
+  customerName: string | null;
   district: string | null;
   imageUrl: string | null;
   productTitle: string;
@@ -58,7 +59,7 @@ export type PreviewSample = {
  *
  * The preview is the reason this page is worth building rather than shipping a
  * checkbox. Every control changes the card beside it *live*, drawn by the same
- * component the storefront mounts, from this shop's own most recent order and
+ * component the storefront mounts, from this shop's own most recent purchase and
  * through the same redaction the storefront applies — so "First name + initial"
  * is a thing the seller can read rather than a phrase they have to trust. A
  * privacy setting that can only be evaluated after it is published is not a
@@ -78,7 +79,7 @@ export function SalesNotificationsConsole({
   ) => Promise<SalesNotificationSettingsState>;
   canManage: boolean;
   capability: SalesNotificationCapability;
-  /** This shop's newest real order, unredacted, or null when it has none. */
+  /** This shop's newest real order or sale, unredacted, or null when it has none. */
   sample: PreviewSample | null;
   settings: SalesNotificationSettings;
   storefrontUrl: string;
@@ -112,7 +113,8 @@ export function SalesNotificationsConsole({
 
   const isDirty = !sameSettings(draft, saved);
   const live = capability.enabled && capability.entitled;
-  const hasOrders = capability.eligibleOrders > 0;
+  const eligible = capability.eligibleOrders + capability.eligibleSales;
+  const hasPurchases = eligible > 0;
 
   const previewSample = sample ?? EXAMPLE_SAMPLE;
   const previewEvent = useMemo<SalesNotificationEvent>(
@@ -125,7 +127,7 @@ export function SalesNotificationsConsole({
         ? resolveLocation(previewSample.city, previewSample.district)
         : null,
       productTitle: previewSample.productTitle,
-      // With no real order to show, the card is dated relative to now so the
+      // With no real purchase to show, the card is dated relative to now so the
       // "20 mins ago" line is a plausible example rather than 1970.
       purchasedAt: sample
         ? previewSample.purchasedAt
@@ -166,6 +168,15 @@ export function SalesNotificationsConsole({
     );
   };
 
+  /** Orders or counter sales, on the same terms: the last one on stays on. */
+  const toggleSource = (key: "includeOrders" | "includeSales", value: boolean) => {
+    const other = key === "includeOrders" ? draft.includeSales : draft.includeOrders;
+
+    if (value || other) {
+      set(key, value);
+    }
+  };
+
   const toggleEnabled = () => {
     if (!capability.entitled && !draft.enabled) {
       openUpgrade(FEATURE);
@@ -182,6 +193,8 @@ export function SalesNotificationsConsole({
           exactly the state this panel is rendering — no control can be visually
           set to one thing and submit another. */}
       <input name="enabled" type="hidden" value={draft.enabled ? "on" : "off"} />
+      <input name="includeOrders" type="hidden" value={draft.includeOrders ? "on" : "off"} />
+      <input name="includeSales" type="hidden" value={draft.includeSales ? "on" : "off"} />
       <input name="nameDisplay" type="hidden" value={draft.nameDisplay} />
       <input name="orderStatuses" type="hidden" value={draft.orderStatuses.join(",")} />
       <input name="position" type="hidden" value={draft.position} />
@@ -206,7 +219,7 @@ export function SalesNotificationsConsole({
           <p className="snc-hero-state">
             <span aria-hidden="true" className={`snc-dot${live ? " snc-dot-live" : ""}`} />
             {live
-              ? hasOrders
+              ? hasPurchases
                 ? "Live on your storefront"
                 : "On, but nothing to show yet"
               : capability.entitled
@@ -216,9 +229,9 @@ export function SalesNotificationsConsole({
 
           <h2>
             {live
-              ? hasOrders
+              ? hasPurchases
                 ? "Your shoppers can see what other people are buying"
-                : "No orders in your window yet"
+                : "No purchases in your window yet"
               : capability.entitled
                 ? "Your storefront shows no purchase notifications"
                 : "Sales Notifications are not on this plan"}
@@ -226,24 +239,22 @@ export function SalesNotificationsConsole({
 
           <p className="snc-hero-copy">
             {capability.entitled
-              ? "Every card is a real order from this shop — a real customer, a real product, at the time it actually happened. There is no way to type one in, which is exactly why a shopper can believe it."
+              ? "Every card is a real purchase from this shop — a storefront order or a sale you recorded, with the product and the time it actually happened. There is no way to type one in, which is exactly why a shopper can believe it."
               : unlockingPlan
-                ? `Included from the ${unlockingPlan} plan up. Cards are drawn from your real orders, never made up.`
+                ? `Included from the ${unlockingPlan} plan up. Cards are drawn from your real orders and sales, never made up.`
                 : "Not included in your current plan."}
           </p>
 
           <div className="snc-hero-stats">
             <span className="snc-stat">
-              <strong>{capability.eligibleOrders}</strong>
+              <strong>{eligible}</strong>
               <small>
-                {capability.eligibleOrders === 1 ? "order" : "orders"} in the last{" "}
-                {draft.lookbackDays} {draft.lookbackDays === 1 ? "day" : "days"}
+                {eligible === 1 ? "purchase" : "purchases"} in the last {draft.lookbackDays}{" "}
+                {draft.lookbackDays === 1 ? "day" : "days"}
               </small>
             </span>
             <span className="snc-stat">
-              <strong>
-                {Math.min(draft.maxPerSession, Math.max(1, capability.eligibleOrders))}
-              </strong>
+              <strong>{Math.min(draft.maxPerSession, Math.max(1, eligible))}</strong>
               <small>cards a visitor can see</small>
             </span>
             <Link className="snc-hero-link" href={storefrontUrl} rel="noreferrer" target="_blank">
@@ -330,7 +341,7 @@ export function SalesNotificationsConsole({
               <ToggleRow
                 checked={draft.showTimeAgo}
                 disabled={!canManage}
-                hint="&ldquo;20 mins ago&rdquo;, counted from the order."
+                hint="&ldquo;20 mins ago&rdquo;, counted from the purchase."
                 label="Show how long ago"
                 onChange={(value) => set("showTimeAgo", value)}
               />
@@ -451,8 +462,8 @@ export function SalesNotificationsConsole({
               <ToggleRow
                 checked={draft.loopFeed}
                 disabled={!canManage}
-                hint="Off, it stops once every recent order has been shown once."
-                label="Start again when the orders run out"
+                hint="Off, it stops once every recent purchase has been shown once."
+                label="Start again when the purchases run out"
                 onChange={(value) => set("loopFeed", value)}
               />
             </div>
@@ -462,53 +473,72 @@ export function SalesNotificationsConsole({
             <header className="snc-panel-head">
               <Eye aria-hidden="true" />
               <div>
-                <h3>Which orders count</h3>
+                <h3>Which purchases count</h3>
                 <p>
-                  Every status counts by default, because on cash on delivery most real sales sit in
-                  Pending for days. Orders you marked fake are never shown, whatever you pick here.
+                  Online and at the counter both count by default. Orders you marked fake are never
+                  shown, and neither is a draft, cancelled or returned sale, whatever you pick here.
                 </p>
               </div>
             </header>
 
-            <fieldset className="snc-field">
-              <legend>Order status</legend>
-              <div className="snc-chips" role="group">
-                {SALES_NOTIFICATION_ORDER_STATUSES.map((option) => {
-                  const checked = draft.orderStatuses.includes(option);
+            <div className="snc-toggles">
+              <ToggleRow
+                checked={draft.includeOrders}
+                disabled={!canManage}
+                hint="Orders placed on your storefront."
+                label="Storefront orders"
+                onChange={(value) => toggleSource("includeOrders", value)}
+              />
+              <ToggleRow
+                checked={draft.includeSales}
+                disabled={!canManage}
+                hint="Completed sales from your Sales page. A sale with no customer on it reads &ldquo;Someone just purchased&rdquo;."
+                label="Counter sales"
+                onChange={(value) => toggleSource("includeSales", value)}
+              />
+            </div>
 
-                  return (
-                    <button
-                      aria-pressed={checked}
-                      className="snc-chip"
-                      disabled={!canManage}
-                      key={option}
-                      onClick={() => toggleStatus(option)}
-                      type="button"
-                    >
-                      {ORDER_STATUS_LABELS[option]}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="snc-field-note">
-                {draft.orderStatuses.includes("CANCELLED")
-                  ? "Cancelled is included — a cancelled order is one your shop says did not go through, so a shopper may see a purchase you have already undone."
-                  : "Pick at least one. A shopper only ever sees the statuses ticked here."}
-              </p>
-            </fieldset>
+            {draft.includeOrders ? (
+              <fieldset className="snc-field">
+                <legend>Order status</legend>
+                <div className="snc-chips" role="group">
+                  {SALES_NOTIFICATION_ORDER_STATUSES.map((option) => {
+                    const checked = draft.orderStatuses.includes(option);
+
+                    return (
+                      <button
+                        aria-pressed={checked}
+                        className="snc-chip"
+                        disabled={!canManage}
+                        key={option}
+                        onClick={() => toggleStatus(option)}
+                        type="button"
+                      >
+                        {ORDER_STATUS_LABELS[option]}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="snc-field-note">
+                  {draft.orderStatuses.includes("CANCELLED")
+                    ? "Cancelled is included — a cancelled order is one your shop says did not go through, so a shopper may see a purchase you have already undone."
+                    : "Pick at least one. Most cash-on-delivery sales sit in Pending for days."}
+                </p>
+              </fieldset>
+            ) : null}
 
             <div className="snc-toggles">
               <ToggleRow
                 checked={draft.requirePublicProduct}
                 disabled={!canManage}
-                hint="Off, an order for a deleted or hidden product still shows — with the name it was sold under and no link, since there is nowhere to send anyone."
+                hint="Off, a purchase of a deleted or hidden product still shows — with the name it was sold under and no link, since there is nowhere to send anyone."
                 label="Only advertise products still on sale"
                 onChange={(value) => set("requirePublicProduct", value)}
               />
             </div>
 
             <fieldset className="snc-field">
-              <legend>Only orders from the last</legend>
+              <legend>Only purchases from the last</legend>
               <div className="snc-chips" role="group">
                 {LOOKBACK_OPTIONS.map((option) => (
                   <button
@@ -524,9 +554,9 @@ export function SalesNotificationsConsole({
                 ))}
               </div>
               <p className="snc-field-note">
-                {hasOrders
-                  ? `${capability.eligibleOrders} ${capability.eligibleOrders === 1 ? "order qualifies" : "orders qualify"} right now.`
-                  : "No orders qualify right now, so nothing will be shown until one does."}
+                {hasPurchases
+                  ? `Qualifying right now: ${capability.eligibleOrders} ${capability.eligibleOrders === 1 ? "order" : "orders"} and ${capability.eligibleSales} ${capability.eligibleSales === 1 ? "counter sale" : "counter sales"}.`
+                  : "No purchases qualify right now, so nothing will be shown until one does."}
               </p>
             </fieldset>
           </section>
@@ -568,8 +598,8 @@ export function SalesNotificationsConsole({
 
           <p className="snc-preview-note">
             {sample
-              ? "Drawn from your most recent qualifying order, redacted exactly as a shopper would see it."
-              : "An example. Once this shop has an order, the preview uses it instead."}
+              ? "Drawn from your most recent order or sale, redacted exactly as a shopper would see it."
+              : "An example. Once this shop has an order or a sale, the preview uses it instead."}
           </p>
         </aside>
       </div>
@@ -709,6 +739,8 @@ function sameSettings(a: SalesNotificationSettings, b: SalesNotificationSettings
     a.displaySeconds === b.displaySeconds &&
     a.enabled === b.enabled &&
     a.gapSeconds === b.gapSeconds &&
+    a.includeOrders === b.includeOrders &&
+    a.includeSales === b.includeSales &&
     a.initialDelaySeconds === b.initialDelaySeconds &&
     a.lookbackDays === b.lookbackDays &&
     a.loopFeed === b.loopFeed &&

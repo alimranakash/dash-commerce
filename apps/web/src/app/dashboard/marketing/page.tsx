@@ -58,7 +58,7 @@ export default async function MarketingOverviewPage() {
             title="Abandoned Cart"
           />
           <ActionCard
-            description="Show shoppers what other people have just bought, from your real orders."
+            description="Show shoppers what other people have just bought, from your real orders and sales."
             href="/dashboard/marketing/sales-notifications"
             icon={BellRing}
             title="Sales Notifications"

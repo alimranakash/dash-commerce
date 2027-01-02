@@ -1189,6 +1189,10 @@ model StoreSalesNotificationSetting {
   /// Off by default: an order for a since-deleted product is still a real
   /// purchase, and it shows with the name it was sold under and no link.
   requirePublicProduct Boolean @default(false)
+  /// Where a card may come from: storefront orders, and completed sales from
+  /// the Sales page. Both by default, and at least one always.
+  includeOrders       Boolean  @default(true)
+  includeSales        Boolean  @default(true)
   /// One of "bottom-left", "bottom-right", "top-left", "top-right".
   position            String   @default("bottom-left")
   showLocation        Boolean  @default(true)

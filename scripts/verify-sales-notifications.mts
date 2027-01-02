@@ -10,8 +10,8 @@
  * The *provenance* checks are the point. This widget publishes a sentence about
  * a real customer to every visitor of a shop, and the only reason a shopper
  * should believe it is that there is no way to type one in. So: events are built
- * from order rows and nothing else, cancelled and fake-marked orders are
- * excluded, products are narrowed by `publicProductWhere`, and the dashboard's
+ * from order and sale rows and nothing else, fake-marked orders and sales that
+ * are not completed are excluded, products are narrowed by `publicProductWhere`, and the dashboard's
  * example card cannot reach a storefront file.
  *
  * The *redaction* checks drive the two pure functions across the inputs a real
@@ -30,8 +30,9 @@
  * - buyer names reduced to at most two tokens, and anything without letters
  *   falling back to "Someone";
  * - locations reduced to a town, with digits refused;
- * - events built only from order rows, with no fabricated path;
- * - cancelled / fake-marked orders and non-public products excluded;
+ * - events built only from order and sale rows, with no fabricated path;
+ * - counter sales: which count, how they are dated, what a walk-in is called;
+ * - fake-marked orders excluded, non-public products unlinked;
  * - no private order column named anywhere in the module;
  * - the plan enforced on enable, ungated on disable, re-checked on render;
  * - the storefront layout mounting the dock, and the model matching the DDL.
@@ -42,6 +43,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PLAN_CATALOG, isPaidFeature } from "../apps/web/src/modules/admin/plan-catalog";
 import { PLAN_FEATURE_KEYS } from "../apps/web/src/modules/billing/plan-features";
+import {
+  buildSalesNotificationEvents,
+  notificationSaleWhere,
+  salePurchasedAt,
+  type NotificationPurchase
+} from "../apps/web/src/modules/sales-notifications/sales-notifications.events";
 import {
   redactBuyerName,
   resolveLocation
@@ -86,6 +93,7 @@ const source = {
   card: read(join("components", "sales-notification-card.tsx")),
   console: read(join("components", "sales-notifications-console.tsx")),
   dock: read(join("components", "sales-notification-dock.tsx")),
+  events: read("sales-notifications.events.ts"),
   feed: read(join("components", "sales-notification-feed.tsx")),
   redact: read("sales-notifications.redact.ts"),
   repository: read("sales-notifications.repository.ts"),
@@ -93,7 +101,13 @@ const source = {
   service: read("sales-notifications.service.ts")
 };
 
-const storefrontSource = [source.dock, source.feed, source.service, source.repository]
+const storefrontSource = [
+  source.dock,
+  source.feed,
+  source.events,
+  source.service,
+  source.repository
+]
   .map(stripComments)
   .join("\n");
 
@@ -156,6 +170,20 @@ check(
   SALES_NOTIFICATION_DEFAULTS.requirePublicProduct === false
 );
 
+check(
+  // A shop that sells at the counter saw an empty widget until this was so.
+  "storefront orders and counter sales both count by default",
+  SALES_NOTIFICATION_DEFAULTS.includeOrders && SALES_NOTIFICATION_DEFAULTS.includeSales
+);
+
+for (const key of ["includeOrders", "includeSales"] as const) {
+  check(
+    `${key} can be switched off on its own`,
+    salesNotificationSettingsSchema.safeParse({ ...SALES_NOTIFICATION_DEFAULTS, [key]: false })
+      .success
+  );
+}
+
 console.log("\n=== Settings bounds ===");
 
 const bad: Array<[string, Record<string, unknown>]> = [
@@ -168,7 +196,8 @@ const bad: Array<[string, Record<string, unknown>]> = [
   ["an unknown name display", { nameDisplay: "full_name" }],
   ["an unknown position", { position: "middle" }],
   ["an empty status set", { orderStatuses: [] }],
-  ["an unknown order status", { orderStatuses: ["DELIVERED"] }]
+  ["an unknown order status", { orderStatuses: ["DELIVERED"] }],
+  ["neither orders nor sales", { includeOrders: false, includeSales: false }]
 ];
 
 for (const [label, patch] of bad) {
@@ -236,16 +265,104 @@ for (const [label, city, district, expected] of places) {
   check(label, actual === expected, `got ${JSON.stringify(actual)}`);
 }
 
-console.log("\n=== Provenance: a card is a real order or it does not exist ===");
+console.log("\n=== Provenance: a card is a real purchase or it does not exist ===");
+
+const purchase = (patch: Partial<NotificationPurchase> = {}): NotificationPurchase => ({
+  buyerName: "Rahim Uddin",
+  city: "Dhaka",
+  district: null,
+  id: "p1",
+  product: { imageUrl: "/new.jpg", isPublic: true, slug: "shirt", title: "Shirt, renamed" },
+  purchasedAt: new Date("2026-12-20T10:00:00Z"),
+  sold: { imageUrl: "/old.jpg", title: "Shirt" },
+  ...patch
+});
+const build = (purchases: NotificationPurchase[], patch = {}) =>
+  buildSalesNotificationEvents({
+    basePath: "/s/shop",
+    purchases,
+    settings: { ...SALES_NOTIFICATION_DEFAULTS, ...patch }
+  });
+const [publicCard] = build([purchase()]);
+const [hiddenCard] = build([purchase({ product: { ...purchase().product!, isPublic: false } })]);
+
+check("the buyer on a card is redacted", publicCard?.buyer === "Rahim U.");
 
 check(
-  "the buyer line is built from the order row",
-  stripComments(source.service).includes("redactBuyerName(row.order.customerName")
+  "a public product is re-read from the catalogue and linked",
+  publicCard?.productTitle === "Shirt, renamed" &&
+    publicCard.imageUrl === "/new.jpg" &&
+    publicCard.href === "/s/shop/products/shirt"
 );
 
 check(
-  "the product is re-read from the catalogue, not quoted from the order line",
-  stripComments(source.service).includes("product?.title ?? row.title")
+  "both sources are merged newest first and cut to the session cap",
+  build(
+    [
+      purchase({ id: "old" }),
+      purchase({ id: "new", purchasedAt: new Date("2026-12-22T10:00:00Z") }),
+      purchase({ id: "mid", purchasedAt: new Date("2026-12-21T10:00:00Z") })
+    ],
+    { maxPerSession: 2 }
+  )
+    .map((event) => event.id)
+    .join(",") === "new,mid"
+);
+
+const [walkIn] = build([purchase({ buyerName: null, city: null })]);
+
+check(
+  "a walk-in sale names nobody and no place",
+  walkIn?.buyer === "Someone" && walkIn.location === null
+);
+
+const saleWhere = notificationSaleWhere("store-1", new Date("2026-12-10T04:00:00Z"));
+
+check(
+  "only this store's completed sales count — no draft, void or returned one",
+  saleWhere.status === "COMPLETED" && saleWhere.storeId === "store-1"
+);
+
+check(
+  "the feed and the dashboard's count share that one filter",
+  stripComments(source.repository).split("...notificationSaleWhere(").length === 3
+);
+
+check(
+  // `addressLine1` is the street a counter customer gave.
+  "a counter customer's street and phone are never read",
+  !/addressLine|phone/i.test(storefrontSource)
+);
+
+const sold = (saleDate: string, completedAt: string) =>
+  salePurchasedAt(
+    {
+      completedAt: new Date(completedAt),
+      createdAt: new Date("2026-12-01T00:00:00Z"),
+      saleDate: new Date(saleDate)
+    },
+    "Asia/Dhaka"
+  ).toISOString();
+
+check(
+  "a sale completed on its own day is dated by the moment it was completed",
+  sold("2026-12-20T00:00:00Z", "2026-12-20T09:30:00Z") === "2026-12-20T09:30:00.000Z"
+);
+
+check(
+  "so is one saved after midnight in Dhaka, while it is still yesterday in UTC",
+  sold("2026-12-20T00:00:00Z", "2026-12-19T19:00:00Z") === "2026-12-19T19:00:00.000Z"
+);
+
+check(
+  "and one stored as Dhaka midnight rather than UTC midnight",
+  sold("2026-12-19T18:00:00Z", "2026-12-20T09:30:00Z") === "2026-12-20T09:30:00.000Z"
+);
+
+check(
+  // Last week's paper receipts typed in today must not read "just now".
+  "a sale entered late is dated to the day it was made",
+  sold("2026-12-13T00:00:00Z", "2026-12-20T09:30:00Z") === "2026-12-12T18:00:00.000Z"
 );
 
 check(
@@ -269,22 +386,19 @@ check(
     !stripComments(source.schema).includes("markedFake")
 );
 
-check(
-  "a product that is no longer public gets no link",
-  stripComments(source.service).includes("href: isPublic ?")
-);
+check("a product that is no longer public gets no link", hiddenCard?.href === null);
 
 check(
   // Re-reading a hidden product's *current* title would publish something the
-  // seller unpublished; the order line's snapshot is what was actually sold.
+  // seller unpublished; the line's snapshot is what was actually sold.
   "a product that is no longer public keeps the name it was sold under",
-  stripComments(source.service).includes("productTitle: isPublic ? product.title : row.title")
+  hiddenCard?.productTitle === "Shirt" && hiddenCard.imageUrl === "/old.jpg"
 );
 
 check(
   "public and non-public are told apart by the one shared definition",
-  stripComments(source.service).includes("publicProductWhere(input.storeId)") &&
-    stripComments(source.service).includes("product?.status === publicProduct.status")
+  stripComments(source.service).includes("publicProductWhere(storeId)") &&
+    stripComments(source.service).includes("product.status === publicProduct.status")
 );
 
 check(
@@ -295,7 +409,7 @@ check(
 );
 
 check(
-  "a shop with no qualifying order renders nothing",
+  "a shop with no qualifying purchase renders nothing",
   stripComments(source.dock).includes("events.length === 0")
 );
 
@@ -393,7 +507,13 @@ check(
   // table, so a column added afterwards needs its own idempotent statement.
   "columns added after the table shipped have their own ALTER",
   source.repository.includes('ADD COLUMN IF NOT EXISTS "orderStatuses"') &&
-    source.repository.includes('ADD COLUMN IF NOT EXISTS "requirePublicProduct"')
+    source.repository.includes('ADD COLUMN IF NOT EXISTS "requirePublicProduct"') &&
+    source.repository.includes(
+      'ADD COLUMN IF NOT EXISTS "includeOrders" BOOLEAN NOT NULL DEFAULT true'
+    ) &&
+    source.repository.includes(
+      'ADD COLUMN IF NOT EXISTS "includeSales" BOOLEAN NOT NULL DEFAULT true'
+    )
 );
 
 const marketingOverview = readFileSync(
